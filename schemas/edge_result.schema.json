@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BlackFlow Structural Binary Edge Results",
+  "type": "object",
+  "required": ["schema_version", "paths_included", "edges"],
+  "properties": {
+    "schema_version": {"const": 4},
+    "paths_included": {"type": "boolean"},
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id", "node_a", "node_b", "connected", "confidence", "path_score",
+          "coverage", "start_coverage", "middle_coverage", "end_coverage",
+          "longest_gap_fraction", "side_margin", "segment_min_coverage",
+          "start_contact", "end_contact", "tube_half_width_median",
+          "tube_half_width_mad", "masked_fraction", "temporal_support_frames",
+          "coherent_support_frames", "observed_frames"
+        ],
+        "properties": {
+          "connected": {"type": "boolean"},
+          "temporal_support_frames": {"type": "integer", "minimum": 0},
+          "coherent_support_frames": {"type": "integer", "minimum": 0},
+          "observed_frames": {"type": "integer", "minimum": 0},
+          "segment_min_coverage": {"type": "number", "minimum": 0, "maximum": 1},
+          "start_contact": {"type": "number", "minimum": 0, "maximum": 1},
+          "end_contact": {"type": "number", "minimum": 0, "maximum": 1},
+          "masked_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [{"type": "number"}, {"type": "number"}],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

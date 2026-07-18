@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BlackFlow Map Perception Test Batch Manifest",
+  "type": "object",
+  "required": [
+    "schema_version", "batch_id", "status", "run_count_requested",
+    "floor_selected", "grid_requested", "frames_per_run", "retention"
+  ],
+  "properties": {
+    "schema_version": {"const": 4},
+    "batch_id": {"type": "string", "minLength": 1},
+    "status": {"enum": ["running", "completed", "failed"]},
+    "run_count_requested": {"type": "integer", "minimum": 1},
+    "run_count_completed": {"type": "integer", "minimum": 0},
+    "run_count_failed": {"type": "integer", "minimum": 0},
+    "floor_selected": {"type": "integer", "minimum": 1, "maximum": 5},
+    "grid_source": {"enum": ["floor_profile", "manual_override"]},
+    "grid_requested": {
+      "type": "object",
+      "required": ["rows", "columns"],
+      "properties": {
+        "rows": {"type": "integer", "minimum": 1},
+        "columns": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "frames_per_run": {"const": 6},
+    "retention": {"enum": ["minimal", "standard", "endpoints", "diagnostic", "full"]},
+    "capture_source": {"type": "object"},
+    "latency": {"type": "object"},
+    "algorithms": {"type": "object"},
+    "artifacts": {"type": "object"}
+  },
+  "additionalProperties": true
+}

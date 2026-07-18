@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BlackFlow Single-Frame Node Manifest",
+  "type": "object",
+  "required": ["schema_version", "map_valid", "rejection_reason", "grid", "nodes"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "map_valid": {"type": "boolean"},
+    "rejection_reason": {"type": "string"},
+    "grid": {"type": "object"},
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id", "row", "column", "center", "visual_center", "visual_half_extents",
+          "visual_geometry_from_template", "kind", "type", "state", "confidence",
+          "empty_score", "large_score", "empty_offset", "large_offset",
+          "current_marker", "current_marker_score", "observed_frames",
+          "presence_frame_hits", "empty_frame_hits", "large_frame_hits"
+        ],
+        "properties": {
+          "empty_offset": {
+            "type": "array",
+            "prefixItems": [{"type": "number"}, {"type": "number"}],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "large_offset": {
+            "type": "array",
+            "prefixItems": [{"type": "number"}, {"type": "number"}],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

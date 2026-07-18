@@ -1,0 +1,281 @@
+{
+  "schema_version": 1,
+  "package_id": "blackflow_templates_canonical_v1",
+  "created_at": "2026-07-18T12:54:37.105123+08:00",
+  "source_policy": "canonical templates copied into tester; source machine paths omitted from distribution",
+  "templates": [
+    {
+      "file": "common/empty.png",
+      "node_type": "empty",
+      "display_name": "空节点",
+      "operation": "copy",
+      "source_sha256": "5A95EB895F5040BF7F79C2882F3575FCF34EF85AA0A230729AC8DAF26B484870",
+      "source_rect": null,
+      "width": 18,
+      "height": 18,
+      "bytes": 745,
+      "sha256": "5A95EB895F5040BF7F79C2882F3575FCF34EF85AA0A230729AC8DAF26B484870"
+    },
+    {
+      "file": "common/current_marker.png",
+      "node_type": "current_marker",
+      "display_name": "当前位置人物标记",
+      "operation": "crop",
+      "source_sha256": "045F25F2BD6C71047FDC397E8D2CE39C3FAE4C208FE4A406CD8A6AFC4399F73E",
+      "source_rect": [
+        403,
+        518,
+        23,
+        47
+      ],
+      "width": 23,
+      "height": 47,
+      "bytes": 2503,
+      "sha256": "36819190C58D931DE39FC07AACAAFF213F7BA986D238B71A8D2ECF1087CBA825"
+    },
+    {
+      "file": "battle/battle_normal.png",
+      "node_type": "battle_normal",
+      "display_name": "作战",
+      "operation": "copy",
+      "source_sha256": "C033F8B5ABE24564A3786AB118AE17436209B333C65679E633472B06C153185A",
+      "source_rect": null,
+      "width": 49,
+      "height": 41,
+      "bytes": 6624,
+      "sha256": "C033F8B5ABE24564A3786AB118AE17436209B333C65679E633472B06C153185A"
+    },
+    {
+      "file": "battle/battle_elite.png",
+      "node_type": "battle_elite",
+      "display_name": "紧急作战",
+      "operation": "crop",
+      "source_sha256": "E14A01C13598E6A17E6711D158A1D6667E07F913598968F356D969C1FF080EDB",
+      "source_rect": [
+        1003,
+        120,
+        51,
+        40
+      ],
+      "width": 51,
+      "height": 40,
+      "bytes": 6380,
+      "sha256": "02883F8DCFD68B66811810C76E77A5EA788D10AB88F6CEBA87B3E97AD8BDF3D7"
+    },
+    {
+      "file": "battle/battle_mid_boss.png",
+      "node_type": "battle_mid_boss",
+      "display_name": "险路恶敌（分道中）",
+      "operation": "copy",
+      "source_sha256": "17AE4200F4375BF674D5B9C3F7063804140A2F2F812087FEC9446128283A6C01",
+      "source_rect": null,
+      "width": 67,
+      "height": 66,
+      "bytes": 10123,
+      "sha256": "17AE4200F4375BF674D5B9C3F7063804140A2F2F812087FEC9446128283A6C01"
+    },
+    {
+      "file": "event/shop.png",
+      "node_type": "shop",
+      "display_name": "诡意行商",
+      "operation": "crop",
+      "source_sha256": "045F25F2BD6C71047FDC397E8D2CE39C3FAE4C208FE4A406CD8A6AFC4399F73E",
+      "source_rect": [
+        413,
+        320,
+        51,
+        40
+      ],
+      "width": 51,
+      "height": 40,
+      "bytes": 6344,
+      "sha256": "51F580F78A8FED957F200D423919F8F6B1CBDDC63398E5518467753F521BC1EA"
+    },
+    {
+      "file": "event/incident.png",
+      "node_type": "incident",
+      "display_name": "不期而遇",
+      "operation": "crop",
+      "source_sha256": "7540AB02A9E682FF9681549C1EDFD2215AD675A81FADB4878083D2DABB452A3E",
+      "source_rect": [
+        515,
+        221,
+        50,
+        39
+      ],
+      "width": 50,
+      "height": 39,
+      "bytes": 6176,
+      "sha256": "C6C942569232FA39CA1CCD81971EE73785466B17CA944A7605F797AE6E03B2D8"
+    },
+    {
+      "file": "event/wish.png",
+      "node_type": "wish",
+      "display_name": "得偿所愿",
+      "operation": "crop",
+      "source_sha256": "7540AB02A9E682FF9681549C1EDFD2215AD675A81FADB4878083D2DABB452A3E",
+      "source_rect": [
+        716,
+        421,
+        54,
+        40
+      ],
+      "width": 54,
+      "height": 40,
+      "bytes": 6787,
+      "sha256": "E90125DE050661DFFCC8E1663FC10CEE7316F8CA1798BD720490D093149E4994"
+    },
+    {
+      "file": "event/hide_invisible.png",
+      "node_type": "hide_invisible",
+      "display_name": "未知的诡秘",
+      "operation": "copy",
+      "source_sha256": "12CD92418147DFE9F6B8E26793D4EE24EA15B6B1E76290536E018BBE692FB64F",
+      "source_rect": null,
+      "width": 53,
+      "height": 38,
+      "bytes": 4788,
+      "sha256": "12CD92418147DFE9F6B8E26793D4EE24EA15B6B1E76290536E018BBE692FB64F"
+    },
+    {
+      "file": "event/hide_battle.png",
+      "node_type": "hide_battle",
+      "display_name": "未知的凶戾",
+      "operation": "copy",
+      "source_sha256": "DA8B12F311A87E46F0C01007C3FBBD4EF9A62F8751D96088C49F9DFF8046EFA3",
+      "source_rect": null,
+      "width": 50,
+      "height": 37,
+      "bytes": 4853,
+      "sha256": "DA8B12F311A87E46F0C01007C3FBBD4EF9A62F8751D96088C49F9DFF8046EFA3"
+    },
+    {
+      "file": "event/employ.png",
+      "node_type": "employ",
+      "display_name": "应急助力",
+      "operation": "copy",
+      "source_sha256": "1318523AA97484234B30129A83AFB4D7CF9A759123E94B5273F084DFD7E5694C",
+      "source_rect": null,
+      "width": 47,
+      "height": 35,
+      "bytes": 4745,
+      "sha256": "1318523AA97484234B30129A83AFB4D7CF9A759123E94B5273F084DFD7E5694C"
+    },
+    {
+      "file": "route/final.png",
+      "node_type": "final",
+      "display_name": "险路尽头",
+      "operation": "copy",
+      "source_sha256": "224E29B48FFF71EB7734CDD63CA4DDFD472A86EBFCA1DAFA159FA6D2C81C3510",
+      "source_rect": null,
+      "width": 69,
+      "height": 63,
+      "bytes": 10640,
+      "sha256": "224E29B48FFF71EB7734CDD63CA4DDFD472A86EBFCA1DAFA159FA6D2C81C3510"
+    },
+    {
+      "file": "route/door.png",
+      "node_type": "door",
+      "display_name": "曲折密道",
+      "operation": "copy",
+      "source_sha256": "70BC4EADB5A1DC10C03909B65D27F254C2030263B96037D02F8C220AAD36D599",
+      "source_rect": null,
+      "width": 49,
+      "height": 41,
+      "bytes": 5522,
+      "sha256": "70BC4EADB5A1DC10C03909B65D27F254C2030263B96037D02F8C220AAD36D599"
+    },
+    {
+      "file": "route/light.png",
+      "node_type": "light",
+      "display_name": "羽瞰点",
+      "operation": "copy",
+      "source_sha256": "14735AFE5A1FE580359F78FED2CE8EC8A06424302077BB0B3A1E9F6DDBA638B5",
+      "source_rect": null,
+      "width": 47,
+      "height": 37,
+      "bytes": 4413,
+      "sha256": "14735AFE5A1FE580359F78FED2CE8EC8A06424302077BB0B3A1E9F6DDBA638B5"
+    },
+    {
+      "file": "event/rest.png",
+      "node_type": "rest",
+      "display_name": "安全的角落",
+      "operation": "crop",
+      "source_sha256": "3E1F80C3282FFEBD964AF7288F77C28A1F8D9CF2B80CC01959BA592DFD39036D",
+      "source_rect": [
+        563,
+        321,
+        53,
+        40
+      ],
+      "width": 53,
+      "height": 40,
+      "bytes": 6908,
+      "sha256": "30A2CDB6CBA54F077DB774657B1A4686CF66175307494D0E6E927F5A7B8A0191"
+    },
+    {
+      "file": "event/sacrifice.png",
+      "node_type": "sacrifice",
+      "display_name": "失与得",
+      "operation": "crop",
+      "source_sha256": "45C6489E51F253BD49105EB64DE164A6C50A6ABF8816C980D20C072762154E3D",
+      "source_rect": [
+        428,
+        119,
+        51,
+        39
+      ],
+      "width": 51,
+      "height": 39,
+      "bytes": 6590,
+      "sha256": "96577065AEA6358236D50FF4D6E7A59A5DBD0D8679B4325C131FEAD6CFE354E1"
+    },
+    {
+      "file": "event/scrap_shop.png",
+      "node_type": "scrap_shop",
+      "display_name": "秘境行商",
+      "operation": "crop",
+      "source_sha256": "8524D0691C2A1797E1A059755E801AF087C6AD41405F2A44A6BF8905E58A8480",
+      "source_rect": [
+        298,
+        421,
+        50,
+        39
+      ],
+      "width": 50,
+      "height": 39,
+      "bytes": 6476,
+      "sha256": "DA8FC367F048926D57EF82ABCB5B5A730E52A6E669821FD436928EB7BDEBB042"
+    },
+    {
+      "file": "battle/duel.png",
+      "node_type": "duel",
+      "display_name": "狭路相逢",
+      "operation": "crop",
+      "source_sha256": "8524D0691C2A1797E1A059755E801AF087C6AD41405F2A44A6BF8905E58A8480",
+      "source_rect": [
+        499,
+        421,
+        51,
+        40
+      ],
+      "width": 51,
+      "height": 40,
+      "bytes": 6548,
+      "sha256": "E38CE7BBB5E1052FC6BBA3241931C584EDA6CBAFC7EBEA5EA00B00A62E4E32EF"
+    },
+    {
+      "file": "battle/battle_boss_cadejo.png",
+      "node_type": "battle_mid_boss",
+      "display_name": "险路恶敌（第五层）",
+      "operation": "copy_from_user_provided_canonical_file",
+      "source_sha256": "1B8ECA2828F231B96877EECF859DB01F7C27F9C142C9DB0B4BFAB4C58A0AB3B6",
+      "source_rect": null,
+      "width": 67,
+      "height": 66,
+      "bytes": 11623,
+      "sha256": "1B8ECA2828F231B96877EECF859DB01F7C27F9C142C9DB0B4BFAB4C58A0AB3B6"
+    }
+  ]
+}
