@@ -39,7 +39,7 @@ void draw_dashed_line(cv::Mat& image, cv::Point2f start, cv::Point2f end) {
             start + direction * static_cast<float>(offset),
             start + direction * static_cast<float>(finish),
             GreenBgra,
-            1,
+            2,
             cv::LINE_AA);
     }
 }
@@ -69,7 +69,7 @@ void draw_labels(cv::Mat& mask, const std::vector<Node>& nodes) {
     SetBkMode(memory, TRANSPARENT);
     SetTextColor(memory, RGB(64, 255, 64));
     HFONT font = CreateFontW(
-        -22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        -17, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
         GB2312_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
     const HGDIOBJ old_font = SelectObject(memory, font);
@@ -118,12 +118,13 @@ RenderedRecognition ResultRenderer::render(
     for (const Edge& edge : edges) {
         if (!edge.connected || edge.node_a < 0 || edge.node_b < 0 ||
             edge.node_a >= static_cast<int>(nodes.size()) || edge.node_b >= static_cast<int>(nodes.size())) continue;
-        draw_dashed_line(
-            output.mask_bgra,
-            nodes[static_cast<std::size_t>(edge.node_a)].center,
-            nodes[static_cast<std::size_t>(edge.node_b)].center);
+        const Node& node_a = nodes[static_cast<std::size_t>(edge.node_a)];
+        const Node& node_b = nodes[static_cast<std::size_t>(edge.node_b)];
+        if (node_a.type == "null" || node_b.type == "null") continue;
+        draw_dashed_line(output.mask_bgra, node_a.center, node_b.center);
     }
     for (const Node& node : nodes) {
+        if (node.type == "null") continue;
         cv::circle(output.mask_bgra, node.center, 3, GreenBgra, cv::FILLED, cv::LINE_AA);
     }
     draw_labels(output.mask_bgra, nodes);

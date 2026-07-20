@@ -375,6 +375,13 @@ std::string BlackflowPerceptionEngine::selected_screencap_method() const {
     return impl_->source ? impl_->source->selected_method() : std::string();
 }
 
+std::filesystem::path BlackflowPerceptionEngine::connected_adb_path() const {
+    return impl_->source ? impl_->source->resolved_adb_path() : std::filesystem::path();
+}
+
+std::string BlackflowPerceptionEngine::connected_address() const {
+    return impl_->source ? impl_->source->resolved_address() : std::string();
+}
 const std::filesystem::path& BlackflowPerceptionEngine::model_path() const noexcept {
     return impl_->edge_detector.model_path();
 }

@@ -59,15 +59,15 @@ BlackFlow Map Perception 用于从黑流树海肉鸽棋盘截图中恢复固定�
 构建目标 `blackflow_map_perception_gui` 提供以下控件：
 
 - 连接目标：自动检测 MuMu、MuMuEmulator12、通用 ADB、BlueStacks 或 LDPlayer。
-- ADB 地址与可执行文件路径。
+- 自动回填实际使用的 ADB 地址与可执行文件路径，同时允许手动编辑。
 - 第一层至第五层的手动层数选择。
 - 连接、识别和导出按钮。
 - 截图耗时与后续识别耗时显示。
 - 原图和识别蒙版的合成预览。
 
-GUI 启动后会自动加载模板、OCR 资源和 CorridorNet，并尝试自动连接 MuMu。点击“识别”后，程序截取一帧并在后台完成识别。
+GUI 启动后会自动加载模板、OCR 资源和 CorridorNet，并尝试自动连接 MuMu。连接成功后，界面会回填本次实际使用的 ADB 地址和 `adb.exe` 绝对路径，默认场景无需手动填写。点击“识别”后，程序截取一帧并在后台完成识别。
 
-蒙版在透明 BGRA 图像上绘制：棋盘格中心使用绿色实心小点，连通边使用 1 像素绿色虚线。普通大节点名称以棋盘中心为基准上移 30 逻辑像素；终点与 boss 名称上移 45 逻辑像素。空节点不显示文字。
+蒙版在透明 BGRA 图像上绘制：棋盘格中心使用绿色实心小点，连通边使用 2 像素绿色虚线。普通大节点名称以棋盘中心为基准上移 30 逻辑像素；终点与 boss 名称上移 45 逻辑像素。空节点不显示文字。
 
 每次成功识别会在系统临时目录的 `BlackFlow_map_perception` 子目录生成独立结果目录，内容包括：
 
@@ -106,9 +106,11 @@ GUI 启动后会自动加载模板、OCR 资源和 CorridorNet，并尝试自动
 - 已启用 MuMuExtras 的 MaaCore 与 MaaUtils RelWithDebInfo 构建产物。
 - MaaDeps 中的 OpenCV、ONNX Runtime 和 nlohmann/json。
 
-配置 CMake 时需要提供 `MAA_SOURCE_ROOT`、`MAA_BUILD_ROOT` 和 `MAADEPS_ROOT` 三个绝对路径变量。构建目标包括 `blackflow_map_perception_mvp_cli` 与 `blackflow_map_perception_gui`，产物写入所选构建目录下的 `bin`。
+配置 CMake 时需要提供 `MAA_SOURCE_ROOT`、`MAA_BUILD_ROOT`、`MAADEPS_ROOT` 与 `MAA_RESOURCE_GIT_ROOT` 四个绝对路径变量。前三项只提供编译依赖，`MAA_RESOURCE_GIT_ROOT` 只用于从 `MAA_RESOURCE_COMMIT` 指定的提交导出运行资源。当前资源提交固定为 `9df49e5cf0d1ab01f0fabaf26cbd4a1ef91bc56c`。构建目标包括 `blackflow_map_perception_mvp_cli`、`blackflow_map_perception_gui` 与 `corridor_parity_cli`，完整运行目录写入所选构建目录下的 `bin`。
 
-源码仓库不携带 MAA runtime。GUI 构建会把 `MAA_SOURCE_ROOT` 记录为默认资源根目录，以复用其中的 `resource/config.json`；公共接口和 CLI 仍可显式指定其它 MAA 资源根目录。构建后会从 `MAA_BUILD_ROOT` 复制 MaaCore、MaaUtils、OpenCV、OCR、ONNX Runtime 和 DirectML 运行库到目标目录。
+源码仓库不直接提交 MAA runtime。构建阶段会验证并导出指定提交的完整 MAA `resource`，再与本项目的 `config`、模板和 CorridorNet 模型一起放入 `bin`。`MAA_SOURCE_ROOT` 不参与资源版本判断。本机源码路径只参与构建，不会编译进 GUI。`bin/runtime/resource/config.json` 是 MAA 资源入口；`bin/config` 和 `bin/resources/blackflow` 分别保存本项目配置与识别资源。
+
+三个可执行目标都会获得 MaaCore、MaaUtils、OpenCV、OCR、ONNX Runtime、ONNX Runtime provider、DirectML 与 app-local VC++ 运行库，因此单独构建 `corridor_parity_cli` 时也会形成完整的 DLL 集合。最终用户只需 Windows、正在运行的 MuMu 模拟器和完整 `bin` 目录，无需安装 MAA、ADB、Git、CMake、Python、Visual Studio 或 MaaDeps。
 
 ## 目录结构
 

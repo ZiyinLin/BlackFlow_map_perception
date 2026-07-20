@@ -80,6 +80,8 @@ public:
     bool connected() const noexcept;
     std::string capture_source_name() const;
     std::string selected_screencap_method() const;
+    std::filesystem::path connected_adb_path() const;
+    std::string connected_address() const;
     const std::filesystem::path& model_path() const noexcept;
     const std::filesystem::path& last_temporary_directory() const noexcept;
 

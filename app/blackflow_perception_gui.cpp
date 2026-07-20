@@ -41,6 +41,8 @@ struct AppState {
     cv::Mat preview;
     std::wstring status = L"正在初始化连接与神经网络……";
     std::wstring timing;
+    std::wstring resolved_address;
+    std::wstring resolved_adb_path;
     bool busy = false;
     HWND target = nullptr;
     HWND address = nullptr;
@@ -147,6 +149,8 @@ void update_labels(AppState& state) {
     std::lock_guard lock(state.mutex);
     SetWindowTextW(state.status_label, state.status.c_str());
     SetWindowTextW(state.timing_label, state.timing.c_str());
+    if (!state.resolved_address.empty()) SetWindowTextW(state.address, state.resolved_address.c_str());
+    if (!state.resolved_adb_path.empty()) SetWindowTextW(state.adb_path, state.resolved_adb_path.c_str());
 }
 
 void begin_initialize(HWND window, AppState& state) {
@@ -159,7 +163,11 @@ void begin_initialize(HWND window, AppState& state) {
         std::lock_guard lock(state.mutex);
         if (!initialized) state.status = L"初始化失败：" + utf8_to_wide(error);
         else if (!connected) state.status = L"神经网络已加载，自动连接失败：" + utf8_to_wide(error);
-        else state.status = L"已自动初始化并连接：" + utf8_to_wide(state.engine->capture_source_name());
+        else {
+            state.resolved_address = utf8_to_wide(state.engine->connected_address());
+            state.resolved_adb_path = state.engine->connected_adb_path().wstring();
+            state.status = L"已自动初始化并连接：" + utf8_to_wide(state.engine->capture_source_name());
+        }
     });
 }
 
@@ -169,9 +177,14 @@ void begin_connect(HWND window, AppState& state) {
         std::string error;
         const bool connected = state.engine->connect(std::move(options), error);
         std::lock_guard lock(state.mutex);
-        state.status = connected
-            ? L"连接成功：" + utf8_to_wide(state.engine->capture_source_name())
-            : L"连接失败：" + utf8_to_wide(error);
+        if (connected) {
+            state.resolved_address = utf8_to_wide(state.engine->connected_address());
+            state.resolved_adb_path = state.engine->connected_adb_path().wstring();
+            state.status = L"连接成功：" + utf8_to_wide(state.engine->capture_source_name());
+        }
+        else {
+            state.status = L"连接失败：" + utf8_to_wide(error);
+        }
     });
 }
 
@@ -323,6 +336,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             bitmap.bmiHeader.biPlanes = 1;
             bitmap.bmiHeader.biBitCount = 24;
             bitmap.bmiHeader.biCompression = BI_RGB;
+            SetStretchBltMode(device, HALFTONE);
+            SetBrushOrgEx(device, 0, 0, nullptr);
             StretchDIBits(
                 device, x, y, width, height,
                 0, 0, state->preview.cols, state->preview.rows,

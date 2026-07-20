@@ -35,6 +35,8 @@ public:
 
     const MumuDiscoveryResult& discovery() const noexcept { return discovery_; }
     bool uses_mumu_discovery() const noexcept { return uses_mumu_discovery_; }
+    const std::filesystem::path& resolved_adb_path() const noexcept { return resolved_adb_path_; }
+    const std::string& resolved_address() const noexcept { return resolved_address_; }
     const std::string& connection_config() const noexcept { return connection_config_; }
     cv::Size frame_size() const noexcept { return calibrated_size_; }
     std::string selected_method() const;
