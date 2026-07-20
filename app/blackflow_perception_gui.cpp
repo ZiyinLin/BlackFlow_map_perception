@@ -195,15 +195,15 @@ void begin_recognize(HWND window, AppState& state) {
     start_operation(window, state, [&state, request]() {
         RecognitionResult result = state.engine->recognize(request);
         std::lock_guard lock(state.mutex);
+        const std::wstring retry_text = L"，重试了 " + std::to_wstring(result.retry_count) + L" 次";
+        state.timing = L"截图：" + std::to_wstring(result.timings.screenshot_us / 1000.0) +
+            L" ms    后续识别：" + std::to_wstring(result.timings.recognition_us / 1000.0) + L" ms";
         if (!result.ok) {
-            state.status = L"识别失败：" + utf8_to_wide(result.error);
-            state.timing.clear();
+            state.status = L"识别失败" + retry_text + L"：" + utf8_to_wide(result.error);
             return;
         }
         state.preview = result.composite_bgr.clone();
-        state.status = L"识别完成，临时结果：" + result.temporary_directory.wstring();
-        state.timing = L"截图：" + std::to_wstring(result.timings.screenshot_us / 1000.0) +
-            L" ms    后续识别：" + std::to_wstring(result.timings.recognition_us / 1000.0) + L" ms";
+        state.status = L"识别完成" + retry_text + L"，临时结果：" + result.temporary_directory.wstring();
     });
 }
 

@@ -4,7 +4,7 @@
   "type": "object",
   "required": ["schema_version", "map_valid", "rejection_reason", "grid", "nodes"],
   "properties": {
-    "schema_version": {"const": 3},
+    "schema_version": {"const": 4},
     "map_valid": {"type": "boolean"},
     "rejection_reason": {"type": "string"},
     "grid": {"type": "object"},
@@ -14,12 +14,16 @@
         "type": "object",
         "required": [
           "id", "row", "column", "center", "visual_center", "visual_half_extents",
-          "visual_geometry_from_template", "kind", "type", "display_name", "state",
+          "visual_geometry_from_template", "exists", "existence_confidence", "existence_source",
+          "kind", "type", "display_name", "state",
           "confidence", "empty_score", "large_score", "empty_offset", "large_offset",
           "ocr", "current_marker", "current_marker_score", "observed_frames",
           "presence_frame_hits", "empty_frame_hits", "large_frame_hits"
         ],
         "properties": {
+          "exists": {"type": "boolean"},
+          "existence_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+          "existence_source": {"type": "string"},
           "type": {"type": "string"},
           "display_name": {"type": "string"},
           "empty_offset": {

@@ -4,7 +4,7 @@
   "type": "object",
   "required": ["schema_version", "detector", "paths_included", "edges"],
   "properties": {
-    "schema_version": {"const": 5},
+    "schema_version": {"const": 6},
     "detector": {"const": "CorridorNet_ONNX"},
     "paths_included": {"type": "boolean"},
     "edges": {
@@ -26,9 +26,8 @@
           "decision_source": {
             "enum": [
               "cnn_threshold",
-              "cnn_threshold_rejected_null_endpoint",
               "cnn_below_threshold",
-              "connectivity_constraint_highest_cnn_score"
+              "connectivity_constraint_cross_component_highest_cnn_score"
             ]
           },
           "path": {

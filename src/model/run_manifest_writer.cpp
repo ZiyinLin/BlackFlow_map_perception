@@ -25,6 +25,9 @@ void RunManifestWriter::write_nodes(
             { "visual_center", { node.visual_center.x, node.visual_center.y } },
             { "visual_half_extents", { node.visual_half_width, node.visual_half_height } },
             { "visual_geometry_from_template", node.visual_geometry_from_template },
+            { "exists", node.exists },
+            { "existence_confidence", node.existence_confidence },
+            { "existence_source", node.existence_source },
             { "kind", to_string(node.kind) }, { "type", node.type }, { "display_name", node.display_name },
             { "state", to_string(node.state) }, { "confidence", node.confidence },
             { "empty_score", node.empty_score }, { "large_score", node.large_score },
@@ -50,7 +53,7 @@ void RunManifestWriter::write_nodes(
         });
     }
     const nlohmann::json output {
-        { "schema_version", 3 },
+        { "schema_version", 4 },
         { "map_valid", map_valid },
         { "rejection_reason", rejection_reason },
         { "grid", {
@@ -94,7 +97,7 @@ void RunManifestWriter::write_edges(
     std::ofstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot create edges JSON: " + path.string());
     file << nlohmann::json {
-        { "schema_version", 5 },
+        { "schema_version", 6 },
         { "detector", "CorridorNet_ONNX" },
         { "paths_included", include_paths },
         { "edges", edge_array }

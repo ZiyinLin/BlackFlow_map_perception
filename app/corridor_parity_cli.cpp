@@ -154,6 +154,9 @@ int main(int argc, char** argv) {
                     node.row = row;
                     node.column = column;
                     node.center = grid->centers[static_cast<std::size_t>(node.id)];
+                    node.exists = true;
+                    node.existence_confidence = 1.0;
+                    node.existence_source = "parity_fixture";
                     node.kind = NodeKind::Small;
                     node.type = "empty";
                     nodes.push_back(node);

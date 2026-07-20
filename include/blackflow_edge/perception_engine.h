@@ -31,6 +31,7 @@ struct PerceptionEngineOptions {
     std::filesystem::path model_manifest_path;
     std::filesystem::path temporary_root;
     int frames_per_recognition = 1;
+    int max_recognition_attempts = 2;
     int cadence_ms = 40;
     int normalized_width = 1280;
     int normalized_height = 720;
@@ -53,6 +54,9 @@ struct RecognitionResult {
     int floor = 5;
     int rows = 0;
     int columns = 0;
+    int max_attempts = 2;
+    int attempt_count = 0;
+    int retry_count = 0;
     cv::Mat captured_bgr;
     cv::Mat normalized_bgr;
     cv::Mat mask_bgra;

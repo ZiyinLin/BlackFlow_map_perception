@@ -176,6 +176,9 @@ NodeDetector::CellEvaluation NodeDetector::evaluate_cell(
     }
 
     if (special) {
+        node.exists = true;
+        node.existence_confidence = special->score;
+        node.existence_source = "special_template";
         node.kind = NodeKind::Large;
         node.type = special->node_type;
         node.display_name = special->display_name;
@@ -187,6 +190,9 @@ NodeDetector::CellEvaluation NodeDetector::evaluate_cell(
         node.evidence.push_back("maa_special_template_fixed_grid");
     }
     else if (ocr) {
+        node.exists = true;
+        node.existence_confidence = ocr->score;
+        node.existence_source = "ocr";
         node.kind = NodeKind::Large;
         node.type = ocr->node_type;
         node.display_name = ocr->matched_name;
@@ -204,6 +210,9 @@ NodeDetector::CellEvaluation NodeDetector::evaluate_cell(
         if (empty) node.evidence.push_back("ocr_overrode_empty_template");
     }
     else if (empty) {
+        node.exists = true;
+        node.existence_confidence = empty->score;
+        node.existence_source = "empty_template";
         node.kind = NodeKind::Small;
         node.type = "empty";
         node.display_name.clear();
@@ -227,10 +236,10 @@ NodeDetector::CellEvaluation NodeDetector::evaluate_cell(
     node.brightness_delta = brightness_delta(gray, predicted, node.kind);
     if (std::abs(node.brightness_delta) < 2.0) node.state = VisualState::Unknown;
     else node.state = node.brightness_delta >= config_.bright_delta_threshold ? VisualState::Bright : VisualState::Dim;
-    node.presence_frame_hits = node.kind == NodeKind::Unknown ? 0 : 1;
+    node.presence_frame_hits = node.exists ? 1 : 0;
     node.empty_frame_hits = node.kind == NodeKind::Small ? 1 : 0;
     node.large_frame_hits = node.kind == NodeKind::Large ? 1 : 0;
-    result.presence_score = node.kind == NodeKind::Unknown ? 0.0 : node.confidence;
+    result.presence_score = node.existence_confidence;
     return result;
 }
 NodeDetectionResult NodeDetector::detect(const cv::Mat& image, int rows, int columns) const {
@@ -379,6 +388,11 @@ NodeDetectionResult NodeDetector::detect(const cv::Mat& image, int rows, int col
             node.current_marker = true;
             node.current_marker_score = marker_hit.score;
             node.evidence.push_back("maa_current_marker_score_atlas");
+            if (!node.exists || marker_hit.score > node.existence_confidence) {
+                node.exists = true;
+                node.existence_confidence = marker_hit.score;
+                node.existence_source = "current_marker_template";
+            }
             if (node.kind == NodeKind::Unknown) {
                 node.kind = NodeKind::Small;
                 node.type = "empty";

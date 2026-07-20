@@ -35,6 +35,9 @@ struct Node {
     float visual_half_width = 10.0F;
     float visual_half_height = 10.0F;
     bool visual_geometry_from_template = false;
+    bool exists = false;
+    double existence_confidence = 0.0;
+    std::string existence_source = "none";
     NodeKind kind = NodeKind::Unknown;
     VisualState state = VisualState::Unknown;
     std::string type = "null";

@@ -3,6 +3,7 @@
   "default_floor": 5,
   "run_count": 1,
   "frames_per_run": 1,
+  "max_attempts_per_run": 2,
   "cadence_ms": 40,
   "retention": "standard",
   "log_level": "info",

@@ -293,16 +293,23 @@ nlohmann::json node_counts(const NodeDetectionResult& result) {
     int unknown = 0;
     int bright = 0;
     int dim = 0;
+    int existing = 0;
+    int absent = 0;
+    int unclassified = 0;
     for (const auto& node : result.nodes) {
         if (node.kind == NodeKind::Small) ++small;
         else if (node.kind == NodeKind::Large) ++large;
         else ++unknown;
         if (node.state == VisualState::Bright) ++bright;
         else if (node.state == VisualState::Dim) ++dim;
+        if (node.exists) ++existing;
+        else ++absent;
+        if (node.exists && node.type == "unclassified") ++unclassified;
     }
     return {
         { "total", result.nodes.size() }, { "small", small }, { "large", large },
-        { "unknown", unknown }, { "bright", bright }, { "dim", dim },
+        { "unknown", unknown }, { "existing", existing }, { "absent", absent },
+        { "unclassified", unclassified }, { "bright", bright }, { "dim", dim },
         { "current_marker_node_id", result.current_marker_node_id },
         { "current_marker_score", result.current_marker_score }
     };
@@ -313,9 +320,12 @@ nlohmann::json edge_counts(const EdgeDetectionResult& result) {
     for (const auto& edge : result.edges) if (edge.connected) ++connected;
     return {
         { "candidates", result.edges.size() }, { "connected", connected },
-        { "isolated_recognized_nodes", result.isolated_recognized_nodes },
-        { "unresolved_isolated_nodes", result.unresolved_isolated_nodes },
-        { "connectivity_constraint_applied", result.connectivity_constraint_applied }
+        { "existing_nodes", result.existing_node_count },
+        { "edge_inferred_nodes", result.inferred_existing_node_ids },
+        { "components_before_constraint", result.connected_components_before_constraint },
+        { "components_after_constraint", result.connected_components_after_constraint },
+        { "connectivity_constraint_applied", result.connectivity_constraint_applied },
+        { "graph_connected", result.graph_connected }
     };
 }
 
@@ -372,11 +382,13 @@ int main(int argc, char** argv) {
         const int rows = manual_grid ? *args.rows : selected_profile.rows;
         const int columns = manual_grid ? *args.columns : selected_profile.columns;
         const int frames_per_run = tester.value("frames_per_run", 1);
+        const int max_attempts_per_run = tester.value("max_attempts_per_run", 2);
         const int cadence_ms = tester.value("cadence_ms", 40);
         if (run_count <= 0 || rows <= 0 || columns <= 0 || cadence_ms < 0) {
             throw std::runtime_error("Run and grid counts must be positive; cadence must be non-negative");
         }
         if (frames_per_run <= 0) throw std::runtime_error("frames_per_run must be positive");
+        if (max_attempts_per_run <= 0) throw std::runtime_error("max_attempts_per_run must be positive");
 
         const Retention retention = parse_retention(args.retention.value_or(tester.value("retention", std::string("standard"))));
         const LogLevel log_level = parse_log_level(args.log_level.value_or(tester.value("log_level", std::string("info"))));
@@ -395,7 +407,7 @@ int main(int argc, char** argv) {
         fs::create_directories(batch_dir / "sessions");
         logger = std::make_unique<Logger>(batch_dir / "run.log", log_level);
         logger->write(LogLevel::Info, "BlackFlow map perception batch started");
-        logger->write(LogLevel::Info, "floor=" + std::to_string(selected_floor) + ", grid=" + std::to_string(rows) + "x" + std::to_string(columns) + ", runs=" + std::to_string(run_count) + ", frames_per_run=" + std::to_string(frames_per_run) + ", retention=" + to_string(retention));
+        logger->write(LogLevel::Info, "floor=" + std::to_string(selected_floor) + ", grid=" + std::to_string(rows) + "x" + std::to_string(columns) + ", runs=" + std::to_string(run_count) + ", frames_per_run=" + std::to_string(frames_per_run) + ", max_attempts_per_run=" + std::to_string(max_attempts_per_run) + ", retention=" + to_string(retention));
 
         const nlohmann::json vision_json = read_json(vision_config_path);
         const NodeDetectorConfig node_config = node_config_from(vision_json);
@@ -419,6 +431,7 @@ int main(int argc, char** argv) {
             { "tester_version", "BlackFlow_map_perception_MVP_v2_floor_selector" },
             { "run_count_requested", run_count },
             { "frames_per_run", frames_per_run },
+            { "max_attempts_per_run", max_attempts_per_run },
             { "cadence_ms", cadence_ms },
             { "retention", to_string(retention) },
             { "log_level", to_string(log_level) },
@@ -493,54 +506,94 @@ int main(int argc, char** argv) {
             fs::create_directories(session_dir);
             logger->write(LogLevel::Info, "Starting " + session_name);
 
+            int attempt_count = 0;
+            int retry_count = 0;
             try {
                 std::vector<cv::Mat> raw_frames;
                 std::vector<cv::Mat> frames;
                 std::vector<FrameNormalizationInfo> normalization_info;
-                if (save_raw_frames(retention)) raw_frames.reserve(static_cast<std::size_t>(frames_per_run));
-                frames.reserve(static_cast<std::size_t>(frames_per_run));
-                normalization_info.reserve(static_cast<std::size_t>(frames_per_run));
+                NodeDetectionResult node_result;
+                EdgeDetectionResult edge_result;
+                std::int64_t perception_us = 0;
+                bool attempt_succeeded = false;
+                std::string last_attempt_error;
 
-                for (int frame_index = 0; frame_index < frames_per_run; ++frame_index) {
-                    cv::Mat& captured_storage = capture_buffers[static_cast<std::size_t>(frame_index)];
-                    CapturedFrame captured = source.capture_into(captured_storage);
-                    latency.add("capture", captured.capture_us, captured.ok, redact_absolute_paths(captured.error));
-                    if (!captured.ok) throw std::runtime_error("Capture failed in " + session_name + ": " + captured.error);
+                for (int attempt = 1; attempt <= max_attempts_per_run; ++attempt) {
+                    attempt_count = attempt;
+                    retry_count = attempt - 1;
+                    raw_frames.clear();
+                    frames.clear();
+                    normalization_info.clear();
+                    node_result = NodeDetectionResult {};
+                    edge_result = EdgeDetectionResult {};
+                    if (save_raw_frames(retention)) raw_frames.reserve(static_cast<std::size_t>(frames_per_run));
+                    frames.reserve(static_cast<std::size_t>(frames_per_run));
+                    normalization_info.reserve(static_cast<std::size_t>(frames_per_run));
 
-                    cv::Mat normalized;
-                    FrameNormalizationInfo info;
-                    const auto normalize_start = std::chrono::steady_clock::now();
-                    const bool normalized_ok = normalizer.normalize(captured_storage, normalized, info, error);
-                    latency.add("normalize", std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() - normalize_start).count(), normalized_ok, redact_absolute_paths(error));
-                    if (!normalized_ok) throw std::runtime_error("Normalization failed in " + session_name + ": " + error);
-                    if (!have_normalization) {
-                        first_normalization = info;
-                        have_normalization = true;
+                    try {
+                        for (int frame_index = 0; frame_index < frames_per_run; ++frame_index) {
+                            cv::Mat& captured_storage = capture_buffers[static_cast<std::size_t>(frame_index)];
+                            CapturedFrame captured = source.capture_into(captured_storage);
+                            latency.add("capture", captured.capture_us, captured.ok, redact_absolute_paths(captured.error));
+                            if (!captured.ok) throw std::runtime_error("Capture failed in " + session_name + ": " + captured.error);
+
+                            cv::Mat normalized;
+                            FrameNormalizationInfo info;
+                            const auto normalize_start = std::chrono::steady_clock::now();
+                            const bool normalized_ok = normalizer.normalize(captured_storage, normalized, info, error);
+                            latency.add("normalize", std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - normalize_start).count(), normalized_ok, redact_absolute_paths(error));
+                            if (!normalized_ok) throw std::runtime_error("Normalization failed in " + session_name + ": " + error);
+                            if (!have_normalization) {
+                                first_normalization = info;
+                                have_normalization = true;
+                            }
+
+                            if (save_raw_frames(retention)) raw_frames.push_back(captured_storage);
+                            if (normalized.data == captured_storage.data) frames.push_back(captured_storage);
+                            else frames.push_back(std::move(normalized));
+                            normalization_info.push_back(info);
+                            if (frame_index + 1 < frames_per_run && cadence_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(cadence_ms));
+                        }
+
+                        const auto perception_start = std::chrono::steady_clock::now();
+                        try {
+                            const auto node_start = std::chrono::steady_clock::now();
+                            node_result = node_detector.detect(frames.front(), rows, columns);
+                            latency.add("node_detect_first_frame", std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - node_start).count(), node_result.map_valid, redact_absolute_paths(node_result.rejection_reason));
+                            if (!node_result.map_valid) throw std::runtime_error("Node map rejected in " + session_name + ": " + node_result.rejection_reason);
+
+                            const auto edge_start = std::chrono::steady_clock::now();
+                            edge_result = edge_detector.detect(frames, node_result.nodes, rows, columns);
+                            const auto edge_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - edge_start).count();
+                            latency.add("edge_detect_first_frame_cnn", edge_us, edge_result.error.empty(), redact_absolute_paths(edge_result.error));
+                            if (!edge_result.error.empty()) throw std::runtime_error(edge_result.error);
+                        }
+                        catch (...) {
+                            const auto failed_perception_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - perception_start).count();
+                            perception_us += failed_perception_us;
+                            latency.add("perception_run", failed_perception_us, false);
+                            throw;
+                        }
+                        const auto successful_perception_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - perception_start).count();
+                        perception_us += successful_perception_us;
+                        latency.add("perception_run", successful_perception_us);
+                        attempt_succeeded = true;
+                        break;
                     }
-
-                    if (save_raw_frames(retention)) raw_frames.push_back(captured_storage);
-                    if (normalized.data == captured_storage.data) frames.push_back(captured_storage);
-                    else frames.push_back(std::move(normalized));
-                    normalization_info.push_back(info);
-                    if (frame_index + 1 < frames_per_run && cadence_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(cadence_ms));
+                    catch (const std::exception& attempt_exception) {
+                        last_attempt_error = attempt_exception.what();
+                        logger->write(LogLevel::Warn,
+                            session_name + " attempt " + std::to_string(attempt) + " failed: " + last_attempt_error);
+                        if (attempt == max_attempts_per_run) throw std::runtime_error(last_attempt_error);
+                    }
                 }
 
-                const auto perception_start = std::chrono::steady_clock::now();
-                const auto node_start = std::chrono::steady_clock::now();
-                NodeDetectionResult node_result = node_detector.detect(frames.front(), rows, columns);
-                latency.add("node_detect_first_frame", std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() - node_start).count(), node_result.map_valid, redact_absolute_paths(node_result.rejection_reason));
-                if (!node_result.map_valid) throw std::runtime_error("Node map rejected in " + session_name + ": " + node_result.rejection_reason);
-
-                const auto edge_start = std::chrono::steady_clock::now();
-                EdgeDetectionResult edge_result = edge_detector.detect(frames, node_result.nodes, rows, columns);
-                if (!edge_result.error.empty()) throw std::runtime_error(edge_result.error);
-                latency.add("edge_detect_first_frame_cnn", std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() - edge_start).count());
-                const auto perception_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() - perception_start).count();
-                latency.add("perception_run", perception_us);
+                if (!attempt_succeeded) throw std::runtime_error(last_attempt_error.empty() ? "Recognition failed" : last_attempt_error);
 
                 const auto artifact_start = std::chrono::steady_clock::now();
                 RunManifestWriter::write_nodes(session_dir / "nodes.json", node_result.grid, node_result.nodes, true, "");
@@ -581,6 +634,7 @@ int main(int argc, char** argv) {
                     { "index", run_index },
                     { "status", "completed" },
                     { "directory", (fs::path("sessions") / session_name).generic_string() },
+                    { "attempts", { { "maximum", max_attempts_per_run }, { "actual", attempt_count }, { "retries", retry_count } } },
                     { "perception_us", perception_us },
                     { "artifact_io_us", artifact_us },
                     { "end_to_end_us", end_to_end_us },
@@ -592,7 +646,8 @@ int main(int argc, char** argv) {
                 append_jsonl(batch_dir / "session_results.jsonl", session_summary);
                 session_summaries.push_back(session_summary);
                 ++completed_runs;
-                logger->write(LogLevel::Info, "Completed " + session_name + " in " + std::to_string(end_to_end_us) + " us");
+                logger->write(LogLevel::Info, "Completed " + session_name + " after " +
+                    std::to_string(retry_count) + " retries in " + std::to_string(end_to_end_us) + " us");
             }
             catch (const std::exception& session_exception) {
                 const auto end_to_end_us = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -602,6 +657,7 @@ int main(int argc, char** argv) {
                     { "index", run_index },
                     { "status", "failed" },
                     { "directory", (fs::path("sessions") / session_name).generic_string() },
+                    { "attempts", { { "maximum", max_attempts_per_run }, { "actual", attempt_count }, { "retries", retry_count } } },
                     { "end_to_end_us", end_to_end_us },
                     { "error", redact_absolute_paths(session_exception.what()) }
                 };
@@ -609,7 +665,7 @@ int main(int argc, char** argv) {
                 append_jsonl(batch_dir / "session_results.jsonl", session_summary);
                 session_summaries.push_back(session_summary);
                 ++failed_runs;
-                logger->write(LogLevel::Error, "Failed " + session_name + ": " + session_exception.what());
+                logger->write(LogLevel::Error, "Failed " + session_name + " after " + std::to_string(retry_count) + " retries: " + session_exception.what());
             }
         }
 
@@ -657,6 +713,7 @@ int main(int argc, char** argv) {
             { "floor_selected", selected_floor },
             { "grid", { { "rows", rows }, { "columns", columns } } },
             { "frames_per_run", frames_per_run },
+            { "max_attempts_per_run", max_attempts_per_run },
             { "retention", to_string(retention) },
             { "latency", latency.summaries_json() },
             { "sessions", session_summaries }

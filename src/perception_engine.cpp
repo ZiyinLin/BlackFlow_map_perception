@@ -104,18 +104,24 @@ void write_result_summary(const std::filesystem::path& path, const RecognitionRe
         if (edge.forced_by_connectivity_constraint) ++forced;
     }
     const nlohmann::json output {
-        { "schema_version", 1 },
+        { "schema_version", 2 },
         { "status", result.ok ? "completed" : "failed" },
         { "error", result.error },
         { "floor", result.floor },
         { "grid", { { "rows", result.rows }, { "columns", result.columns } } },
+        { "attempts", {
+            { "maximum", result.max_attempts },
+            { "actual", result.attempt_count },
+            { "retries", result.retry_count }
+        } },
         { "timings_us", {
             { "screenshot", result.timings.screenshot_us },
             { "recognition", result.timings.recognition_us },
             { "artifact_io", result.timings.artifact_io_us }
         } },
         { "nodes", {
-            { "recognized", result.edge_detection.recognized_node_count },
+            { "existing", result.edge_detection.existing_node_count },
+            { "edge_inferred", result.edge_detection.inferred_existing_node_ids },
             { "total_grid_cells", result.node_detection.nodes.size() },
             { "current_marker_node_id", result.node_detection.current_marker_node_id }
         } },
@@ -123,8 +129,9 @@ void write_result_summary(const std::filesystem::path& path, const RecognitionRe
             { "candidates", result.edge_detection.edges.size() },
             { "connected", connected },
             { "forced", forced },
-            { "isolated_before_constraint", result.edge_detection.isolated_recognized_nodes },
-            { "unresolved_after_constraint", result.edge_detection.unresolved_isolated_nodes }
+            { "components_before_constraint", result.edge_detection.connected_components_before_constraint },
+            { "components_after_constraint", result.edge_detection.connected_components_after_constraint },
+            { "graph_connected", result.edge_detection.graph_connected }
         } },
         { "artifacts", {
             { "captured", "captured_original.png" },
@@ -202,6 +209,10 @@ bool BlackflowPerceptionEngine::initialize(std::string& error) {
             error = "frames_per_recognition must be positive";
             return false;
         }
+        if (impl_->options.max_recognition_attempts <= 0) {
+            error = "max_recognition_attempts must be positive";
+            return false;
+        }
         if (impl_->options.cadence_ms < 0) {
             error = "cadence_ms must be non-negative";
             return false;
@@ -245,6 +256,7 @@ bool BlackflowPerceptionEngine::connect(MaaConnectionOptions options, std::strin
 RecognitionResult BlackflowPerceptionEngine::recognize(const RecognitionRequest& request) {
     RecognitionResult result;
     result.floor = request.floor;
+    result.max_attempts = impl_->options.max_recognition_attempts;
     try {
         if (!impl_->is_initialized || !impl_->node_detector) throw std::runtime_error("Perception engine is not initialized");
         if (!impl_->source) throw std::runtime_error("MAA capture source is not connected");
@@ -254,45 +266,87 @@ RecognitionResult BlackflowPerceptionEngine::recognize(const RecognitionRequest&
 
         const int frame_count = impl_->options.frames_per_recognition;
         std::vector<cv::Mat> capture_buffers(static_cast<std::size_t>(frame_count));
-        std::vector<cv::Mat> frames;
-        frames.reserve(static_cast<std::size_t>(frame_count));
-        const auto screenshot_start = std::chrono::steady_clock::now();
-        for (int index = 0; index < frame_count; ++index) {
-            CapturedFrame captured = impl_->source->capture_into(capture_buffers[static_cast<std::size_t>(index)]);
-            if (!captured.ok) throw std::runtime_error("Screenshot failed: " + captured.error);
-            if (index == 0) result.captured_bgr = capture_buffers[0].clone();
-            cv::Mat normalized;
-            FrameNormalizationInfo normalization;
-            std::string error;
-            if (!impl_->normalizer.normalize(capture_buffers[static_cast<std::size_t>(index)], normalized, normalization, error)) {
-                throw std::runtime_error("Screenshot normalization failed: " + error);
-            }
-            frames.push_back(normalized.data == capture_buffers[static_cast<std::size_t>(index)].data
-                ? capture_buffers[static_cast<std::size_t>(index)].clone()
-                : std::move(normalized));
-            if (index + 1 < frame_count && impl_->options.cadence_ms > 0) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(impl_->options.cadence_ms));
-            }
-        }
-        result.timings.screenshot_us = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() - screenshot_start).count();
-        result.normalized_bgr = frames.front().clone();
+        bool recognition_succeeded = false;
+        std::string last_attempt_error;
 
-        const auto recognition_start = std::chrono::steady_clock::now();
-        result.node_detection = impl_->node_detector->detect(frames.front(), profile.rows, profile.columns);
-        if (!result.node_detection.map_valid) {
-            throw std::runtime_error("Node map rejected: " + result.node_detection.rejection_reason);
+        for (int attempt = 1; attempt <= result.max_attempts; ++attempt) {
+            result.attempt_count = attempt;
+            result.retry_count = attempt - 1;
+            result.node_detection = NodeDetectionResult {};
+            result.edge_detection = EdgeDetectionResult {};
+            result.captured_bgr.release();
+            result.normalized_bgr.release();
+            result.mask_bgra.release();
+            result.composite_bgr.release();
+
+            try {
+                std::vector<cv::Mat> frames;
+                frames.reserve(static_cast<std::size_t>(frame_count));
+                const auto screenshot_start = std::chrono::steady_clock::now();
+                try {
+                    for (int index = 0; index < frame_count; ++index) {
+                        CapturedFrame captured = impl_->source->capture_into(capture_buffers[static_cast<std::size_t>(index)]);
+                        if (!captured.ok) throw std::runtime_error("Screenshot failed: " + captured.error);
+                        if (index == 0) result.captured_bgr = capture_buffers[0].clone();
+                        cv::Mat normalized;
+                        FrameNormalizationInfo normalization;
+                        std::string error;
+                        if (!impl_->normalizer.normalize(capture_buffers[static_cast<std::size_t>(index)], normalized, normalization, error)) {
+                            throw std::runtime_error("Screenshot normalization failed: " + error);
+                        }
+                        frames.push_back(normalized.data == capture_buffers[static_cast<std::size_t>(index)].data
+                            ? capture_buffers[static_cast<std::size_t>(index)].clone()
+                            : std::move(normalized));
+                        if (index + 1 < frame_count && impl_->options.cadence_ms > 0) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(impl_->options.cadence_ms));
+                        }
+                    }
+                }
+                catch (...) {
+                    result.timings.screenshot_us += std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - screenshot_start).count();
+                    throw;
+                }
+                result.timings.screenshot_us += std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - screenshot_start).count();
+                result.normalized_bgr = frames.front().clone();
+
+                const auto recognition_start = std::chrono::steady_clock::now();
+                try {
+                    result.node_detection = impl_->node_detector->detect(frames.front(), profile.rows, profile.columns);
+                    if (!result.node_detection.map_valid) {
+                        throw std::runtime_error("Node map rejected: " + result.node_detection.rejection_reason);
+                    }
+                    result.edge_detection = impl_->edge_detector.detect(
+                        frames,
+                        result.node_detection.nodes,
+                        profile.rows,
+                        profile.columns);
+                    if (!result.edge_detection.error.empty()) throw std::runtime_error(result.edge_detection.error);
+                    const RenderedRecognition rendered = impl_->renderer.render(
+                        result.normalized_bgr,
+                        result.node_detection.nodes,
+                        result.edge_detection.edges);
+                    result.mask_bgra = rendered.mask_bgra;
+                    result.composite_bgr = rendered.composite_bgr;
+                }
+                catch (...) {
+                    result.timings.recognition_us += std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - recognition_start).count();
+                    throw;
+                }
+                result.timings.recognition_us += std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - recognition_start).count();
+                recognition_succeeded = true;
+                break;
+            }
+            catch (const std::exception& attempt_exception) {
+                last_attempt_error = attempt_exception.what();
+                if (attempt == result.max_attempts) throw std::runtime_error(last_attempt_error);
+            }
         }
-        result.edge_detection = impl_->edge_detector.detect(frames, result.node_detection.nodes, profile.rows, profile.columns);
-        if (!result.edge_detection.error.empty()) throw std::runtime_error(result.edge_detection.error);
-        const RenderedRecognition rendered = impl_->renderer.render(
-            result.normalized_bgr,
-            result.node_detection.nodes,
-            result.edge_detection.edges);
-        result.mask_bgra = rendered.mask_bgra;
-        result.composite_bgr = rendered.composite_bgr;
-        result.timings.recognition_us = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() - recognition_start).count();
+
+        if (!recognition_succeeded) throw std::runtime_error(last_attempt_error.empty() ? "Recognition failed" : last_attempt_error);
 
         const auto artifact_start = std::chrono::steady_clock::now();
         result.temporary_directory = impl_->temporary_root / make_run_id();
@@ -329,7 +383,6 @@ RecognitionResult BlackflowPerceptionEngine::recognize(const RecognitionRequest&
         return result;
     }
 }
-
 bool BlackflowPerceptionEngine::export_last(const std::filesystem::path& destination, std::string& error) const {
     try {
         if (impl_->last_temporary_directory.empty() || !std::filesystem::is_directory(impl_->last_temporary_directory)) {

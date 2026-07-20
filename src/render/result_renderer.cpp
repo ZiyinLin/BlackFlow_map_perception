@@ -120,11 +120,11 @@ RenderedRecognition ResultRenderer::render(
             edge.node_a >= static_cast<int>(nodes.size()) || edge.node_b >= static_cast<int>(nodes.size())) continue;
         const Node& node_a = nodes[static_cast<std::size_t>(edge.node_a)];
         const Node& node_b = nodes[static_cast<std::size_t>(edge.node_b)];
-        if (node_a.type == "null" || node_b.type == "null") continue;
+        if (!node_a.exists || !node_b.exists) continue;
         draw_dashed_line(output.mask_bgra, node_a.center, node_b.center);
     }
     for (const Node& node : nodes) {
-        if (node.type == "null") continue;
+        if (!node.exists) continue;
         cv::circle(output.mask_bgra, node.center, 3, GreenBgra, cv::FILLED, cv::LINE_AA);
     }
     draw_labels(output.mask_bgra, nodes);

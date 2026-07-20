@@ -29,8 +29,72 @@ struct CandidateEdge {
     int node_b = -1;
 };
 
-bool recognized(const Node& node) {
-    return node.kind != NodeKind::Unknown && node.type != "null";
+bool node_exists(const Node& node) {
+    return node.exists;
+}
+
+void promote_node_from_edge(
+    Node& node,
+    double probability,
+    std::vector<int>& inferred_existing_node_ids) {
+    if (!node.exists) {
+        node.exists = true;
+        node.existence_confidence = probability;
+        node.existence_source = "corridor_net_threshold_edge";
+        node.kind = NodeKind::Unknown;
+        node.type = "unclassified";
+        node.display_name.clear();
+        node.confidence = 0.0;
+        node.presence_frame_hits = std::max(node.presence_frame_hits, 1);
+        node.evidence.push_back("corridor_net_threshold_edge_endpoint");
+        inferred_existing_node_ids.push_back(node.id);
+    }
+    else if (node.existence_source == "corridor_net_threshold_edge") {
+        node.existence_confidence = std::max(node.existence_confidence, probability);
+    }
+}
+
+class DisjointSet {
+public:
+    explicit DisjointSet(std::size_t size) : parent_(size), rank_(size, 0) {
+        std::iota(parent_.begin(), parent_.end(), 0);
+    }
+
+    int find(int value) {
+        int& parent = parent_[static_cast<std::size_t>(value)];
+        if (parent != value) parent = find(parent);
+        return parent;
+    }
+
+    bool unite(int left, int right) {
+        int left_root = find(left);
+        int right_root = find(right);
+        if (left_root == right_root) return false;
+        int& left_rank = rank_[static_cast<std::size_t>(left_root)];
+        int& right_rank = rank_[static_cast<std::size_t>(right_root)];
+        if (left_rank < right_rank) std::swap(left_root, right_root);
+        parent_[static_cast<std::size_t>(right_root)] = left_root;
+        if (left_rank == right_rank) ++left_rank;
+        return true;
+    }
+
+private:
+    std::vector<int> parent_;
+    std::vector<int> rank_;
+};
+
+int connected_component_count(DisjointSet& sets, const std::vector<Node>& nodes) {
+    std::vector<bool> roots(nodes.size(), false);
+    int count = 0;
+    for (std::size_t index = 0; index < nodes.size(); ++index) {
+        if (!node_exists(nodes[index])) continue;
+        const int root = sets.find(static_cast<int>(index));
+        if (!roots[static_cast<std::size_t>(root)]) {
+            roots[static_cast<std::size_t>(root)] = true;
+            ++count;
+        }
+    }
+    return count;
 }
 
 std::vector<CandidateEdge> candidate_edges(int rows, int columns) {
@@ -302,7 +366,7 @@ const std::filesystem::path& EdgeDetector::model_path() const noexcept {
 
 EdgeDetectionResult EdgeDetector::detect(
     const std::vector<cv::Mat>& frames,
-    const std::vector<Node>& nodes,
+    std::vector<Node>& nodes,
     int rows,
     int columns) const {
     EdgeDetectionResult output;
@@ -344,19 +408,16 @@ EdgeDetectionResult EdgeDetector::detect(
             const double scaled = std::clamp(logit / impl_->temperature, -80.0, 80.0);
             const double probability = 1.0 / (1.0 + std::exp(-scaled));
             const bool cnn_connected = probability >= impl_->probability_threshold;
-            const bool valid_endpoints = recognized(nodes[static_cast<std::size_t>(candidate.node_a)]) &&
-                recognized(nodes[static_cast<std::size_t>(candidate.node_b)]);
             Edge edge;
             edge.id = static_cast<int>(index);
             edge.node_a = candidate.node_a;
             edge.node_b = candidate.node_b;
             edge.cnn_connected = cnn_connected;
-            edge.connected = cnn_connected && valid_endpoints;
+            edge.connected = false;
             edge.raw_logit = logit;
             edge.calibrated_probability = probability;
             edge.confidence = probability;
-            edge.decision_source = edge.connected ? "cnn_threshold" :
-                (cnn_connected ? "cnn_threshold_rejected_null_endpoint" : "cnn_below_threshold");
+            edge.decision_source = cnn_connected ? "cnn_threshold" : "cnn_below_threshold";
             edge.path = {
                 nodes[static_cast<std::size_t>(candidate.node_a)].center,
                 nodes[static_cast<std::size_t>(candidate.node_b)].center
@@ -364,17 +425,33 @@ EdgeDetectionResult EdgeDetector::detect(
             output.edges.push_back(std::move(edge));
         }
 
-        std::vector<int> degree(nodes.size(), 0);
-        for (const Edge& edge : output.edges) {
-            if (!edge.connected) continue;
-            ++degree[static_cast<std::size_t>(edge.node_a)];
-            ++degree[static_cast<std::size_t>(edge.node_b)];
+        for (Edge& edge : output.edges) {
+            if (!edge.cnn_connected) continue;
+            promote_node_from_edge(
+                nodes[static_cast<std::size_t>(edge.node_a)],
+                edge.calibrated_probability,
+                output.inferred_existing_node_ids);
+            promote_node_from_edge(
+                nodes[static_cast<std::size_t>(edge.node_b)],
+                edge.calibrated_probability,
+                output.inferred_existing_node_ids);
+            edge.connected = true;
         }
+
         for (const Node& node : nodes) {
-            if (!recognized(node)) continue;
-            ++output.recognized_node_count;
-            if (degree[static_cast<std::size_t>(node.id)] == 0) output.isolated_recognized_nodes.push_back(node.id);
+            if (node_exists(node)) ++output.existing_node_count;
         }
+        if (output.existing_node_count == 0) {
+            output.error = "Edge recovery found no existing nodes";
+            return output;
+        }
+
+        DisjointSet components(nodes.size());
+        for (const Edge& edge : output.edges) {
+            if (edge.connected) components.unite(edge.node_a, edge.node_b);
+        }
+        output.connected_components_before_constraint = connected_component_count(components, nodes);
+        int component_count = output.connected_components_before_constraint;
 
         std::vector<std::size_t> order(output.edges.size());
         std::iota(order.begin(), order.end(), 0);
@@ -385,23 +462,25 @@ EdgeDetectionResult EdgeDetector::detect(
             return output.edges[left].id < output.edges[right].id;
         });
         for (const std::size_t index : order) {
+            if (component_count <= 1) break;
             Edge& edge = output.edges[index];
             if (edge.connected) continue;
             const Node& a = nodes[static_cast<std::size_t>(edge.node_a)];
             const Node& b = nodes[static_cast<std::size_t>(edge.node_b)];
-            if (!recognized(a) || !recognized(b)) continue;
-            if (degree[static_cast<std::size_t>(a.id)] != 0 && degree[static_cast<std::size_t>(b.id)] != 0) continue;
+            if (!node_exists(a) || !node_exists(b)) continue;
+            if (!components.unite(edge.node_a, edge.node_b)) continue;
             edge.connected = true;
             edge.forced_by_connectivity_constraint = true;
-            edge.decision_source = "connectivity_constraint_highest_cnn_score";
-            ++degree[static_cast<std::size_t>(a.id)];
-            ++degree[static_cast<std::size_t>(b.id)];
+            edge.decision_source = "connectivity_constraint_cross_component_highest_cnn_score";
+            --component_count;
             output.connectivity_constraint_applied = true;
         }
-        for (const Node& node : nodes) {
-            if (recognized(node) && degree[static_cast<std::size_t>(node.id)] == 0) {
-                output.unresolved_isolated_nodes.push_back(node.id);
-            }
+
+        output.connected_components_after_constraint = component_count;
+        output.graph_connected = component_count == 1;
+        if (!output.graph_connected) {
+            output.error = "Edge recovery could not connect all existing nodes: " +
+                std::to_string(component_count) + " connected components remain";
         }
         return output;
     }
@@ -414,7 +493,6 @@ EdgeDetectionResult EdgeDetector::detect(
         return output;
     }
 }
-
 cv::Mat EdgeDetector::draw_overlay(
     const cv::Mat& image,
     const std::vector<Node>& nodes,
@@ -430,7 +508,9 @@ cv::Mat EdgeDetector::draw_overlay(
             cv::Scalar(0, 255, 80),
             1);
     }
-    for (const Node& node : nodes) cv::circle(overlay, node.center, 3, cv::Scalar(0, 255, 80), cv::FILLED, cv::LINE_AA);
+    for (const Node& node : nodes) {
+        if (node.exists) cv::circle(overlay, node.center, 3, cv::Scalar(0, 255, 80), cv::FILLED, cv::LINE_AA);
+    }
     return overlay;
 }
 

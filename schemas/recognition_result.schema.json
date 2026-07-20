@@ -2,13 +2,23 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "BlackFlow GUI Recognition Result",
   "type": "object",
-  "required": ["schema_version", "status", "error", "floor", "grid", "timings_us", "nodes", "edges", "artifacts"],
+  "required": ["schema_version", "status", "error", "floor", "grid", "attempts", "timings_us", "nodes", "edges", "artifacts"],
   "properties": {
-    "schema_version": {"const": 1},
+    "schema_version": {"const": 2},
     "status": {"enum": ["completed", "failed"]},
     "error": {"type": "string"},
     "floor": {"type": "integer", "minimum": 1, "maximum": 5},
     "grid": {"type": "object"},
+    "attempts": {
+      "type": "object",
+      "required": ["maximum", "actual", "retries"],
+      "properties": {
+        "maximum": {"type": "integer", "minimum": 1},
+        "actual": {"type": "integer", "minimum": 1},
+        "retries": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
     "timings_us": {
       "type": "object",
       "required": ["screenshot", "recognition", "artifact_io"],

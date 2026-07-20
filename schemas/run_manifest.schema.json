@@ -4,7 +4,7 @@
   "type": "object",
   "required": [
     "schema_version", "batch_id", "status", "run_count_requested",
-    "floor_selected", "grid_requested", "frames_per_run", "retention"
+    "floor_selected", "grid_requested", "frames_per_run", "max_attempts_per_run", "retention"
   ],
   "properties": {
     "schema_version": {"const": 4},
@@ -25,6 +25,7 @@
       "additionalProperties": false
     },
     "frames_per_run": {"const": 6},
+    "max_attempts_per_run": {"type": "integer", "minimum": 1},
     "retention": {"enum": ["minimal", "standard", "endpoints", "diagnostic", "full"]},
     "capture_source": {"type": "object"},
     "latency": {"type": "object"},

@@ -14,10 +14,12 @@ namespace blackflow {
 
 struct EdgeDetectionResult {
     std::vector<Edge> edges;
-    std::vector<int> isolated_recognized_nodes;
-    std::vector<int> unresolved_isolated_nodes;
-    int recognized_node_count = 0;
+    std::vector<int> inferred_existing_node_ids;
+    int existing_node_count = 0;
+    int connected_components_before_constraint = 0;
+    int connected_components_after_constraint = 0;
     bool connectivity_constraint_applied = false;
+    bool graph_connected = false;
     bool model_ready = false;
     std::string error;
 };
@@ -37,7 +39,7 @@ public:
 
     EdgeDetectionResult detect(
         const std::vector<cv::Mat>& frames,
-        const std::vector<Node>& nodes,
+        std::vector<Node>& nodes,
         int rows,
         int columns) const;
 
