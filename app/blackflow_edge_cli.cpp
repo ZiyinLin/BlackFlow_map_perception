@@ -260,47 +260,17 @@ NodeDetectorConfig node_config_from(const nlohmann::json& json) {
     config.guard_ring_outside_weight = json.at("guard_ring_outside_weight").get<double>();
     config.guard_ring_min_score_gain = json.at("guard_ring_min_score_gain").get<double>();
     config.guard_ring_minimum_anchor_count = json.at("guard_ring_minimum_anchor_count").get<std::size_t>();
-    return config;
-}
-
-EdgeDetectorConfig edge_config_from(const nlohmann::json& json) {
-    EdgeDetectorConfig config;
-    config.corridor_width = json.at("edge_corridor_width").get<double>();
-    config.canonical_width = json.at("edge_canonical_width").get<int>();
-    config.canonical_height = json.at("edge_canonical_height").get<int>();
-    config.response_threshold = json.at("edge_response_threshold").get<double>();
-    config.coverage_threshold = json.at("edge_coverage_threshold").get<double>();
-    config.middle_coverage_threshold = json.at("edge_middle_coverage_threshold").get<double>();
-    config.endpoint_coverage_threshold = json.at("edge_endpoint_coverage_threshold").get<double>();
-    config.score_threshold = json.at("edge_score_threshold").get<double>();
-    config.side_margin_threshold = json.at("edge_side_margin_threshold").get<double>();
-    config.maximum_gap_fraction = json.at("edge_maximum_gap_fraction").get<double>();
-    config.endpoint_fraction = json.at("edge_endpoint_fraction").get<double>();
-    config.endpoint_band = json.at("edge_endpoint_band").get<int>();
-    config.side_offset = json.at("edge_side_offset").get<int>();
-    config.temporal_coverage_threshold = json.at("edge_temporal_coverage_threshold").get<double>();
-    config.temporal_score_threshold = json.at("edge_temporal_score_threshold").get<double>();
-    config.boundary_margin = json.at("edge_boundary_margin").get<double>();
-    config.paired_half_width_min = json.at("edge_paired_half_width_min").get<int>();
-    config.paired_half_width_max = json.at("edge_paired_half_width_max").get<int>();
-    config.max_step = json.at("edge_max_step").get<int>();
-    config.smooth_penalty = json.at("edge_smooth_penalty").get<double>();
-    config.center_penalty = json.at("edge_center_penalty").get<double>();
-    config.small_connection_radius = json.at("edge_small_connection_radius").get<double>();
-    config.regular_connection_radius = json.at("edge_regular_connection_radius").get<double>();
-    config.enlarged_connection_radius = json.at("edge_enlarged_connection_radius").get<double>();
-    config.segment_count = json.at("edge_segment_count").get<int>();
-    config.segment_min_coverage_threshold = json.at("edge_segment_min_coverage_threshold").get<double>();
-    config.contact_fraction = json.at("edge_contact_fraction").get<double>();
-    config.contact_coverage_threshold = json.at("edge_contact_coverage_threshold").get<double>();
-    config.tube_half_width_min = json.at("edge_tube_half_width_min").get<double>();
-    config.tube_half_width_mad_max = json.at("edge_tube_half_width_mad_max").get<double>();
-    config.temporal_path_band = json.at("edge_temporal_path_band").get<int>();
-    config.temporal_segment_coverage_threshold = json.at("edge_temporal_segment_coverage_threshold").get<double>();
-    config.coherent_coverage_threshold = json.at("edge_coherent_coverage_threshold").get<double>();
-    config.coherent_segment_coverage_threshold = json.at("edge_coherent_segment_coverage_threshold").get<double>();
-    config.coherent_contact_threshold = json.at("edge_coherent_contact_threshold").get<double>();
-    config.coherent_maximum_gap_fraction = json.at("edge_coherent_maximum_gap_fraction").get<double>();
+    config.refinement_mode = GridRefinementMode::FixedGrid;
+    config.fixed_grid_translation_limit = json.value("fixed_grid_translation_limit", 4);
+    config.empty_multi_suppression_radius = json.value("empty_multi_suppression_radius", 12);
+    config.fixed_grid_hit_tolerance = json.value("fixed_grid_hit_tolerance", 25.0);
+    config.ocr_column_width = json.value("ocr_column_width", 77);
+    config.ocr_row_center_offset_y = json.value("ocr_row_center_offset_y", 15);
+    config.ocr_row_height = json.value("ocr_row_height", 42);
+    config.ocr_grid_tolerance = json.value("ocr_grid_tolerance", 25.0);
+    config.ocr_similarity_threshold = json.value("ocr_similarity_threshold", 0.72);
+    config.ocr_similarity_margin = json.value("ocr_similarity_margin", 0.12);
+    config.ocr_short_exact_length = json.value("ocr_short_exact_length", 2);
     return config;
 }
 
@@ -343,7 +313,9 @@ nlohmann::json edge_counts(const EdgeDetectionResult& result) {
     for (const auto& edge : result.edges) if (edge.connected) ++connected;
     return {
         { "candidates", result.edges.size() }, { "connected", connected },
-        { "isolated_recognized_nodes", result.isolated_recognized_nodes }
+        { "isolated_recognized_nodes", result.isolated_recognized_nodes },
+        { "unresolved_isolated_nodes", result.unresolved_isolated_nodes },
+        { "connectivity_constraint_applied", result.connectivity_constraint_applied }
     };
 }
 
@@ -399,33 +371,34 @@ int main(int argc, char** argv) {
         const bool manual_grid = has_manual_rows && has_manual_columns;
         const int rows = manual_grid ? *args.rows : selected_profile.rows;
         const int columns = manual_grid ? *args.columns : selected_profile.columns;
-        const int frames_per_run = tester.value("frames_per_run", 6);
+        const int frames_per_run = tester.value("frames_per_run", 1);
         const int cadence_ms = tester.value("cadence_ms", 40);
         if (run_count <= 0 || rows <= 0 || columns <= 0 || cadence_ms < 0) {
             throw std::runtime_error("Run and grid counts must be positive; cadence must be non-negative");
         }
-        if (frames_per_run != 6) throw std::runtime_error("frames_per_run must remain exactly 6 for this tester");
+        if (frames_per_run <= 0) throw std::runtime_error("frames_per_run must be positive");
 
         const Retention retention = parse_retention(args.retention.value_or(tester.value("retention", std::string("standard"))));
         const LogLevel log_level = parse_log_level(args.log_level.value_or(tester.value("log_level", std::string("info"))));
         const fs::path output_root = args.output_root.empty()
             ? resolve_path(args.project_root, fs::path(tester.value("output_root", std::string("runs"))))
             : resolve_path(args.project_root, args.output_root);
-        const fs::path template_root = resolve_path(args.project_root, fs::path(tester.value("template_root", std::string("resources/blackflow/templates"))));
+        const fs::path template_root = resolve_path(args.project_root, fs::path(tester.value("template_root", std::string("resources/blackflow/templates_1"))));
         const fs::path vision_config_path = resolve_path(args.project_root, fs::path(tester.value("vision_config", std::string("config/edge.default.json"))));
+        const fs::path model_manifest_path = resolve_path(args.project_root, fs::path(tester.value("model_manifest", std::string("resources/blackflow/models/corridor_net.runtime.json"))));
         if (!fs::is_directory(template_root)) throw std::runtime_error("Template root does not exist: " + template_root.string());
         if (!fs::is_regular_file(vision_config_path)) throw std::runtime_error("Vision config does not exist: " + vision_config_path.string());
+        if (!fs::is_regular_file(model_manifest_path)) throw std::runtime_error("CorridorNet runtime manifest does not exist: " + model_manifest_path.string());
 
         const std::string batch_id = make_run_id();
         batch_dir = output_root / batch_id;
         fs::create_directories(batch_dir / "sessions");
         logger = std::make_unique<Logger>(batch_dir / "run.log", log_level);
         logger->write(LogLevel::Info, "BlackFlow map perception batch started");
-        logger->write(LogLevel::Info, "floor=" + std::to_string(selected_floor) + ", grid=" + std::to_string(rows) + "x" + std::to_string(columns) + ", runs=" + std::to_string(run_count) + ", frames_per_run=6, retention=" + to_string(retention));
+        logger->write(LogLevel::Info, "floor=" + std::to_string(selected_floor) + ", grid=" + std::to_string(rows) + "x" + std::to_string(columns) + ", runs=" + std::to_string(run_count) + ", frames_per_run=" + std::to_string(frames_per_run) + ", retention=" + to_string(retention));
 
         const nlohmann::json vision_json = read_json(vision_config_path);
         const NodeDetectorConfig node_config = node_config_from(vision_json);
-        const EdgeDetectorConfig edge_config = edge_config_from(vision_json);
         const auto connection_json = tester.at("connection");
 
         MaaConnectionOptions connection;
@@ -445,7 +418,7 @@ int main(int argc, char** argv) {
             { "status", "running" },
             { "tester_version", "BlackFlow_map_perception_MVP_v2_floor_selector" },
             { "run_count_requested", run_count },
-            { "frames_per_run", 6 },
+            { "frames_per_run", frames_per_run },
             { "cadence_ms", cadence_ms },
             { "retention", to_string(retention) },
             { "log_level", to_string(log_level) },
@@ -459,7 +432,9 @@ int main(int argc, char** argv) {
             } },
             { "config_hashes", {
                 { "tester", RunManifestWriter::sha256(args.config_path) },
-                { "vision", RunManifestWriter::sha256(vision_config_path) }
+                { "vision", RunManifestWriter::sha256(vision_config_path) },
+                { "corridor_net_runtime", RunManifestWriter::sha256(model_manifest_path) },
+                { "corridor_net_onnx", RunManifestWriter::sha256(model_manifest_path.parent_path() / "corridor_net.onnx") }
             } },
             { "templates", template_manifest(template_root) },
             { "privacy", {
@@ -474,7 +449,8 @@ int main(int argc, char** argv) {
         std::string error;
         if (!bridge.load(template_root, error)) throw std::runtime_error(error);
         NodeDetector node_detector(bridge, node_config);
-        EdgeDetector edge_detector(edge_config);
+        EdgeDetector edge_detector;
+        if (!edge_detector.load(model_manifest_path, error)) throw std::runtime_error(error);
         FrameNormalizer normalizer(
             tester.at("normalization").value("width", 1280),
             tester.at("normalization").value("height", 720),
@@ -506,7 +482,7 @@ int main(int argc, char** argv) {
         bool have_normalization = false;
         int completed_runs = 0;
         int failed_runs = 0;
-        std::array<cv::Mat, 6> capture_buffers;
+        std::vector<cv::Mat> capture_buffers(static_cast<std::size_t>(frames_per_run));
 
         for (int run_index = 0; run_index < run_count; ++run_index) {
             const auto end_to_end_start = std::chrono::steady_clock::now();
@@ -521,11 +497,11 @@ int main(int argc, char** argv) {
                 std::vector<cv::Mat> raw_frames;
                 std::vector<cv::Mat> frames;
                 std::vector<FrameNormalizationInfo> normalization_info;
-                if (save_raw_frames(retention)) raw_frames.reserve(6);
-                frames.reserve(6);
-                normalization_info.reserve(6);
+                if (save_raw_frames(retention)) raw_frames.reserve(static_cast<std::size_t>(frames_per_run));
+                frames.reserve(static_cast<std::size_t>(frames_per_run));
+                normalization_info.reserve(static_cast<std::size_t>(frames_per_run));
 
-                for (int frame_index = 0; frame_index < 6; ++frame_index) {
+                for (int frame_index = 0; frame_index < frames_per_run; ++frame_index) {
                     cv::Mat& captured_storage = capture_buffers[static_cast<std::size_t>(frame_index)];
                     CapturedFrame captured = source.capture_into(captured_storage);
                     latency.add("capture", captured.capture_us, captured.ok, redact_absolute_paths(captured.error));
@@ -547,7 +523,7 @@ int main(int argc, char** argv) {
                     if (normalized.data == captured_storage.data) frames.push_back(captured_storage);
                     else frames.push_back(std::move(normalized));
                     normalization_info.push_back(info);
-                    if (frame_index < 5 && cadence_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(cadence_ms));
+                    if (frame_index + 1 < frames_per_run && cadence_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(cadence_ms));
                 }
 
                 const auto perception_start = std::chrono::steady_clock::now();
@@ -557,14 +533,10 @@ int main(int argc, char** argv) {
                     std::chrono::steady_clock::now() - node_start).count(), node_result.map_valid, redact_absolute_paths(node_result.rejection_reason));
                 if (!node_result.map_valid) throw std::runtime_error("Node map rejected in " + session_name + ": " + node_result.rejection_reason);
 
-                const auto brightness_start = std::chrono::steady_clock::now();
-                node_detector.apply_temporal_brightness(node_result, frames);
-                latency.add("node_brightness_six_frames", std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() - brightness_start).count());
-
                 const auto edge_start = std::chrono::steady_clock::now();
                 EdgeDetectionResult edge_result = edge_detector.detect(frames, node_result.nodes, rows, columns);
-                latency.add("edge_detect_six_frames", std::chrono::duration_cast<std::chrono::microseconds>(
+                if (!edge_result.error.empty()) throw std::runtime_error(edge_result.error);
+                latency.add("edge_detect_first_frame_cnn", std::chrono::duration_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now() - edge_start).count());
                 const auto perception_us = std::chrono::duration_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now() - perception_start).count();
@@ -581,7 +553,7 @@ int main(int argc, char** argv) {
                 if (save_all_normalized_frames(retention, run_index, run_count)) {
                     const fs::path frame_dir = session_dir / "frames";
                     fs::create_directories(frame_dir);
-                    for (int frame_index = 0; frame_index < 6; ++frame_index) {
+                    for (int frame_index = 0; frame_index < frames_per_run; ++frame_index) {
                         char name[32] {};
                         std::snprintf(name, sizeof(name), "frame_%02d.png", frame_index);
                         cv::imwrite((frame_dir / name).string(), frames[static_cast<std::size_t>(frame_index)]);
@@ -590,7 +562,7 @@ int main(int argc, char** argv) {
                 if (save_raw_frames(retention)) {
                     const fs::path raw_dir = session_dir / "raw_frames";
                     fs::create_directories(raw_dir);
-                    for (int frame_index = 0; frame_index < 6; ++frame_index) {
+                    for (int frame_index = 0; frame_index < frames_per_run; ++frame_index) {
                         char name[32] {};
                         std::snprintf(name, sizeof(name), "frame_%02d.png", frame_index);
                         cv::imwrite((raw_dir / name).string(), raw_frames[static_cast<std::size_t>(frame_index)]);
@@ -657,14 +629,14 @@ int main(int argc, char** argv) {
             };
         }
         manifest["algorithms"] = {
-            { "nodes", "single_frame_global_template_score_atlas" },
-            { "empty_node_cell_search", "full_44x44_roi_without_center_gate" },
+            { "nodes", "fixed_grid_special_templates_and_chinese_ocr_similarity" },
+            { "empty_node_matching", "global_score_atlas_with_fixed_grid_assignment" },
             { "large_node_center_tolerance_px", node_config.large_center_tolerance },
-            { "generic_large_overrides_empty", false },
+            { "ordinary_large_recognition", "ocr_only" },
             { "current_marker", "single_global_template_match_to_nearest_grid_cell" },
-            { "node_brightness_frames", 6 },
-            { "edges", "structural_v5_binary_connectivity" },
-            { "edge_frames", 6 },
+            { "node_brightness_frames", 1 },
+            { "edges", "CorridorNet_ONNX_first_frame_with_connectivity_constraint" },
+            { "edge_frames", 1 },
             { "edge_brightness_classification", false }
         };
         manifest["artifacts"] = {
@@ -684,7 +656,7 @@ int main(int argc, char** argv) {
             { "run_count_failed", failed_runs },
             { "floor_selected", selected_floor },
             { "grid", { { "rows", rows }, { "columns", columns } } },
-            { "frames_per_run", 6 },
+            { "frames_per_run", frames_per_run },
             { "retention", to_string(retention) },
             { "latency", latency.summaries_json() },
             { "sessions", session_summaries }

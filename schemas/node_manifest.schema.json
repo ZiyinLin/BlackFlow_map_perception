@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "BlackFlow Single-Frame Node Manifest",
+  "title": "BlackFlow Fixed-Grid Node Manifest",
   "type": "object",
   "required": ["schema_version", "map_valid", "rejection_reason", "grid", "nodes"],
   "properties": {
-    "schema_version": {"const": 2},
+    "schema_version": {"const": 3},
     "map_valid": {"type": "boolean"},
     "rejection_reason": {"type": "string"},
     "grid": {"type": "object"},
@@ -14,12 +14,14 @@
         "type": "object",
         "required": [
           "id", "row", "column", "center", "visual_center", "visual_half_extents",
-          "visual_geometry_from_template", "kind", "type", "state", "confidence",
-          "empty_score", "large_score", "empty_offset", "large_offset",
-          "current_marker", "current_marker_score", "observed_frames",
+          "visual_geometry_from_template", "kind", "type", "display_name", "state",
+          "confidence", "empty_score", "large_score", "empty_offset", "large_offset",
+          "ocr", "current_marker", "current_marker_score", "observed_frames",
           "presence_frame_hits", "empty_frame_hits", "large_frame_hits"
         ],
         "properties": {
+          "type": {"type": "string"},
+          "display_name": {"type": "string"},
           "empty_offset": {
             "type": "array",
             "prefixItems": [{"type": "number"}, {"type": "number"}],
@@ -31,6 +33,23 @@
             "prefixItems": [{"type": "number"}, {"type": "number"}],
             "minItems": 2,
             "maxItems": 2
+          },
+          "ocr": {
+            "type": "object",
+            "required": [
+              "raw_text", "normalized_chinese", "score", "similarity",
+              "runner_up", "runner_up_similarity", "exact_match"
+            ],
+            "properties": {
+              "raw_text": {"type": "string"},
+              "normalized_chinese": {"type": "string"},
+              "score": {"type": "number"},
+              "similarity": {"type": "number", "minimum": 0, "maximum": 1},
+              "runner_up": {"type": "string"},
+              "runner_up_similarity": {"type": "number", "minimum": 0, "maximum": 1},
+              "exact_match": {"type": "boolean"}
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": true

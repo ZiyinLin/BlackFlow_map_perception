@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "model_name": "CorridorNet",
+  "model_file": "corridor_net.onnx",
+  "onnx_sha256": "864655b11fef3080839a86e6ef6976364924064afb439de6a83ce3288809a9aa",
+  "onnx_bytes": 3437161,
+  "input": {
+    "name": "input",
+    "dtype": "float32",
+    "shape": [
+      "batch",
+      3,
+      40,
+      160
+    ]
+  },
+  "output": {
+    "name": "logit",
+    "dtype": "float32",
+    "shape": [
+      "batch"
+    ]
+  },
+  "preprocessing": {
+    "color_order": "RGB",
+    "scale": 0.00392156862745098,
+    "mean": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "std": [
+      0.25,
+      0.25,
+      0.25
+    ]
+  },
+  "corridor": {
+    "endpoint_margin_ratio": 0.16,
+    "width_ratio_of_edge_length": 0.3,
+    "minimum_width_pixels": 16.0,
+    "maximum_width_pixels": 64.0,
+    "interpolation": "bicubic"
+  },
+  "decision": {
+    "temperature": 1.0753384560557477,
+    "probability_threshold": 0.8894464550516084,
+    "raw_logit_threshold": 2.242187499999999
+  }
+}

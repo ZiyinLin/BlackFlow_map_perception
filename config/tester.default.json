@@ -2,12 +2,12 @@
   "schema_version": 1,
   "default_floor": 5,
   "run_count": 1,
-  "frames_per_run": 6,
+  "frames_per_run": 1,
   "cadence_ms": 40,
   "retention": "standard",
   "log_level": "info",
   "output_root": "runs",
-  "template_root": "resources/blackflow/templates",
+  "template_root": "resources/blackflow/templates_1",
   "vision_config": "config/edge.default.json",
   "normalization": {
     "width": 1280,
@@ -22,5 +22,6 @@
     "connection_config": "General",
     "required_screencap_method": "",
     "encoded_image_buffer_bytes": 67108864
-  }
+  },
+  "model_manifest": "resources/blackflow/models/corridor_net.runtime.json"
 }

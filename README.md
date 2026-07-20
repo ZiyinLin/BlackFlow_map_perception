@@ -1,143 +1,133 @@
 # BlackFlow Map Perception
 
-BlackFlow Map Perception 是面向 MAA 新肉鸽适配的地图感知 MVP，用于从黑流肉鸽棋盘截图中恢复节点、棋盘格位和节点间连通关系。
+BlackFlow Map Perception 用于从黑流树海肉鸽棋盘截图中恢复固定棋盘、节点类型和相邻节点连通关系。项目提供可复用的 C++ 接口、命令行采集入口和 Win32 测试 GUI。
 
-本仓库现阶段主要提供算法实现、实验方法和工程结构参考。接口、参数与输出格式仍可能继续调整，请优先关注节点识别、棋盘恢复、边连通判断、误报漏报分析以及性能优化思路，不要把当前阈值或 MVP 接口视为长期稳定标准。
+## 当前能力
 
-此 README 亦由 gpt 5.5 sol 完成
+- 通过 MAA Core 连接模拟器并获取截图。
+- 将 16:9 输入归一化到 1280×720 逻辑坐标。
+- 使用固定层数棋盘坐标恢复所有格位。
+- 使用模板识别空节点、当前位置、终点和 boss 节点。
+- 使用 MAA OCR 识别普通大节点名称。
+- 清除 OCR 结果中的非中文字符，再按完整字符串相似度映射到节点名称。
+- 使用 CorridorNet ONNX 模型判断相邻格位间的连线。
+- 对每个已识别节点执行最少一条有效连接约束，并保留 CNN 原始分数和强制连接来源。
+- 生成透明识别蒙版、原图合成预览和结构化 JSON。
+- 分别记录截图阶段、后续识别阶段和产物写入阶段的耗时。
 
-## 当前范围
-
-仓库覆盖以下能力：
-
-- 通过 MAA Core 获取模拟器截图。
-- 将16:9输入归一化到1280×720逻辑坐标。
-- 识别小空节点、带文字的大节点和当前位置标记。
-- 根据已识别节点恢复固定层数对应的棋盘。
-- 判断相邻节点间是否存在边。
-- 记录截图、节点、边、文件写入和端到端延迟。
-- 输出节点、边、叠加图、manifest与p50/p90/p95/p99统计。
-
-地图策略、路径选择和关卡内容决策不在本仓库当前范围内。
+地图策略、路径选择和关卡内容决策不在本项目范围内。
 
 ## 棋盘规格
 
-当前内置的 RL06 棋盘规格如下：
+| 层数 | 行数 | 列数 | 初始左上节点 | 横纵间距 |
+|---|---:|---:|---:|---:|
+| 第一层 | 3 | 5 | (438, 242) | (101, 101) |
+| 第二层 | 4 | 5 | (438, 194) | (101, 101) |
+| 第三层 | 5 | 7 | (337.5, 144) | (100.75, 101) |
+| 第四层 | 5 | 8 | (286.75, 145) | (100.75, 99.5) |
+| 第五层 | 5 | 10 | (121, 141) | (100.75, 100.25) |
 
-| 层数 | 行数 | 列数 |
-|---|---:|---:|
-| 第一层 | 3 | 5 |
-| 第二层 | 4 | 5 |
-| 第三层 | 5 | 7 |
-| 第四层 | 5 | 8 |
-| 第五层 | 5 | 10 |
+空节点模板命中用于计算全局中位平移修正，横纵修正分别限制在 4 逻辑像素内。模板命中分配到格位时使用 25 逻辑像素容差，不执行二维平移搜索。
 
-命令行参数 `--floor` 接受1至5。`--rows` 与 `--columns` 可以成对提供，用于覆盖内置规格。
+## 节点识别
 
-## 算法结构
+`resources/blackflow/templates_1/manifest.json` 描述模板角色、节点类型、显示名称、尺寸和文件哈希。
 
-### 截图与归一化
+普通大节点模板统一为 50×40，只提供 OCR 名称映射与可视尺寸元数据，不参与普通节点模板匹配。普通大节点通过 MAA OCR 获取文字，随后执行以下处理：
 
-连接完成后，程序先使用一张编码截图校准实际分辨率。后续截图优先通过 `AsstGetImageBgr` 直接写入复用的 OpenCV 缓冲区；分辨率变化或直接读取失败时，使用固定大小的编码缓冲区重新校准。
+1. 按 Unicode 汉字范围过滤输入，只保留中文字符。
+2. 对清洗后的完整字符串计算归一化 Levenshtein 相似度。
+3. 精确匹配直接接受。
+4. 较短名称要求精确匹配；其它名称需要同时达到最低相似度与第一、第二候选分差。
 
-1280×720输入直接复用截图数据。其它16:9分辨率统一缩放到1280×720，以保持模板、棋盘间距和边走廊参数一致。
+默认相似度阈值、候选分差和短名称长度位于 `config/edge.default.json`。
 
-### 全图模板分数复用
+空节点、当前位置、`final` 和 boss 节点继续使用 MAA Ccoeff 模板匹配。`battle_mid_boss_` 与 `battle_boss_` 文件名前缀统一映射为 `battle_boss`，显示名称为“险路恶敌”。
 
-节点类型识别只处理第一帧。程序对每个模板在地图 ROI 上构建一次完整模板分数图，随后由以下阶段共同查询：
+## 边识别
 
-- 高置信度种子节点搜索。
-- 棋盘外扩一圈的格位评分。
-- 每个格位的小空节点识别。
-- 大节点类型识别。
-- 当前位置标记识别。
+`resources/blackflow/models/corridor_net.onnx` 是相邻节点连线分类模型。`corridor_net.runtime.json` 固定记录输入名称、输入尺寸、RGB 归一化、走廊裁剪几何、温度、概率阈值、原始 logit 阈值、模型大小和 SHA-256。
 
-该结构避免对每帧、每模板和每格重复执行完整模板匹配。
+每对横向或纵向相邻格位会生成一个候选边。程序按模型训练时的几何规则截取节点之间的走廊，缩放到 160×40，并在一个动态 batch 中完成 ONNX 推理。初始连通结果使用校准概率阈值判断，同时要求两个端点均为已识别的空节点或大节点。
 
-### 棋盘恢复
+阈值判断后，程序统计每个已识别节点的度数。度数为零的节点会按 CNN 校准概率从高到低选择有效相邻边。被补充的边标记为 `forced_by_connectivity_constraint`，其 `decision_source` 为 `connectivity_constraint_highest_cnn_score`。补充前的孤立节点和补充后仍无法连接的节点分别写入结果摘要。
 
-程序首先根据高置信度模板命中恢复棋盘原点与横纵间距，再检查候选棋盘内部格位和外侧 guard ring。
+默认每次识别只截取一帧归一化截图，节点识别与 CorridorNet 边识别都使用这一帧。帧数保留为可配置参数（`frames_per_run` 与引擎的 `frames_per_recognition`），供后续多帧实验使用；节点亮暗字段仍会输出，但只来自这一帧，属于低置信附带信息。
 
-候选评分奖励棋盘内部有效节点，同时惩罚棋盘外侧仍出现节点证据的情况。只有相邻偏移候选获得足够分数增益时，棋盘原点才会移动，从而处理初始锚点缺失导致的整格偏移。
+## 测试 GUI
 
-### 节点分类
+构建目标 `blackflow_map_perception_gui` 提供以下控件：
 
-每个格位分别检查小空节点模板、大节点模板、环形亮度与局部梯度能量。
+- 连接目标：自动检测 MuMu、MuMuEmulator12、通用 ADB、BlueStacks 或 LDPlayer。
+- ADB 地址与可执行文件路径。
+- 第一层至第五层的手动层数选择。
+- 连接、识别和导出按钮。
+- 截图耗时与后续识别耗时显示。
+- 原图和识别蒙版的合成预览。
 
-小空节点在完整44×44格位 ROI 中选择最高分，不使用中心4 px硬门槛。大节点仍保留14 px中心约束。已达到阈值的小空节点不会被通用大节点能量判据覆盖。
+GUI 启动后会自动加载模板、OCR 资源和 CorridorNet，并尝试自动连接 MuMu。点击“识别”后，程序截取一帧并在后台完成识别。
 
-当前位置模板只做一次全图匹配，命中后映射到最近的棋盘格位。节点类型和棋盘来自第一帧；6帧序列只用于节点亮暗统计。
+蒙版在透明 BGRA 图像上绘制：棋盘格中心使用绿色实心小点，连通边使用 1 像素绿色虚线。普通大节点名称以棋盘中心为基准上移 30 逻辑像素；终点与 boss 名称上移 45 逻辑像素。空节点不显示文字。
 
-### 边连通识别
+每次成功识别会在系统临时目录的 `BlackFlow_map_perception` 子目录生成独立结果目录，内容包括：
 
-边模块只检查相邻格位，不在整张图上执行通用线段检测。每个候选节点对会被转换成固定尺寸的横向走廊，并结合以下信息判断连通：
+- `captured_original.png`
+- `normalized_source.png`
+- `recognition_mask.png`
+- `recognition_composite.png`
+- `nodes.json`
+- `edges.json`
+- `result.json`
 
-- 管状双边缘响应。
-- 路径覆盖率和最长缺口。
-- 起点、中段与终点覆盖。
-- 多帧时间支持。
-- 路径宽度稳定性。
-- 路径与节点视觉边界的接触情况。
-- 动态规划恢复出的连续路径。
+“导出”会将最近一次完整结果复制到用户选择的目录，已有同名目标时会停止并报告。
 
-当前边结果只表达连通或不连通。可达性和亮暗状态由节点状态及上层策略处理。
+## C++ 接口
 
-## 运行前的画面要求
+公共入口位于 `include/blackflow_edge/perception_engine.h`。
 
-实机测试时，应进入肉鸽棋盘界面并点击左下角放大镜，将地图缩小到完整视图。第五层宽度较大，需要左右拖动画面，让整张5×10棋盘进入识别区域。采集期间不应点击节点、切换界面或继续拖动画面。
+- `BlackflowPerceptionEngine::initialize`：加载模板清单、视觉配置和 ONNX 模型。
+- `BlackflowPerceptionEngine::connect`：按 `MaaConnectionOptions` 建立 MAA 截图连接。
+- `BlackflowPerceptionEngine::recognize`：按手动层数完成截图、节点识别、边识别、蒙版渲染和临时产物写入。
+- `BlackflowPerceptionEngine::export_last`：导出最近一次成功识别的完整目录。
 
-当前实现已在开发者的 MuMu 12 环境中完成实机验证，整体运行与识别基本稳定。视觉结果仍会受到动画、背景、缩放和截图时机影响，无法保证每一帧都完全正确。
+`RecognitionResult` 直接返回原始截图、归一化图、透明蒙版、合成图、节点结果、边结果、阶段耗时和临时目录路径。
+
+## 命令行入口
+
+`blackflow_map_perception_mvp_cli` 保留批量采集、保留策略、逐会话结果和延迟分位数功能。它与 GUI 共享节点识别、CorridorNet 边识别、模型清单和结果序列化代码。
+
+命令行参数 `--floor` 接受 1 至 5。`--rows` 与 `--columns` 可以成对提供，用于覆盖内置规格。
 
 ## 构建要求
 
-项目使用 CMake 3.28、C++23 和 MSVC 构建，并依赖：
+项目使用 CMake 3.28、C++23 和 MSVC，依赖以下本地组件：
 
 - MaaAssistantArknights 源码头文件。
-- 已启用 MuMuExtras 的 MaaCore/MaaUtils RelWithDebInfo 构建产物。
-- MaaDeps 中的 OpenCV。
-- nlohmann/json。
+- 已启用 MuMuExtras 的 MaaCore 与 MaaUtils RelWithDebInfo 构建产物。
+- MaaDeps 中的 OpenCV、ONNX Runtime 和 nlohmann/json。
 
-配置 CMake 时必须提供三个绝对路径变量：
+配置 CMake 时需要提供 `MAA_SOURCE_ROOT`、`MAA_BUILD_ROOT` 和 `MAADEPS_ROOT` 三个绝对路径变量。构建目标包括 `blackflow_map_perception_mvp_cli` 与 `blackflow_map_perception_gui`，产物写入所选构建目录下的 `bin`。
 
-- `MAA_SOURCE_ROOT`：MAA源码根目录。
-- `MAA_BUILD_ROOT`：包含RelWithDebInfo MaaCore、MaaUtils及运行时DLL的MAA构建目录。
-- `MAADEPS_ROOT`：MaaDeps的maa-x64-windows安装目录。
-
-构建目标为 `blackflow_map_perception_mvp_cli`。构建产物写入所选构建目录下的 `bin`，不会写入源码树。
-
-源码仓库不携带 MAA runtime。实际运行时，项目根目录需要提供可由 MaaCore 加载的 `runtime/resource/config.json` 及对应运行时文件。面向普通测试者的完整二进制包应通过独立 Release 提供。
+源码仓库不携带 MAA runtime。GUI 构建会把 `MAA_SOURCE_ROOT` 记录为默认资源根目录，以复用其中的 `resource/config.json`；公共接口和 CLI 仍可显式指定其它 MAA 资源根目录。构建后会从 `MAA_BUILD_ROOT` 复制 MaaCore、MaaUtils、OpenCV、OCR、ONNX Runtime 和 DirectML 运行库到目标目录。
 
 ## 目录结构
 
-- `app`：命令行测试入口和结果管理。
-- `include`：地图感知模块公共头文件。
-- `src/capture`：MAA连接、MuMu发现、截图与归一化。
-- `src/maarin`：MAA Matcher模板匹配桥接和分数图复用。
-- `src/nodes`：节点分类和棋盘恢复。
-- `src/vision`：边候选、走廊响应和连通判断。
-- `src/metrics`：延迟样本及分位数统计。
-- `src/model`：节点、边和manifest序列化。
-- `config`：默认视觉与测试参数。
-- `resources/blackflow/templates`：当前RL06节点模板及清单。
-- `schemas`：节点、边和批次manifest结构描述。
-
-## 改进与实验建议
-
-提交算法改进时，请尽量同时提供：
-
-- 发生误报或漏报的原始画面。
-- 层数、棋盘规格和画面缩放状态。
-- 对应的节点或边人工标注。
-- 修改前后的结构化输出和叠加图。
-- 完整测试轮数及延迟分布。
-- 阈值修改依据，以及对其它层数和背景的影响。
-
-应优先改进可解释的视觉特征、候选生成、棋盘约束和时序证据，避免只针对单张截图调整阈值。任何性能结论都应区分截图等待、感知计算、文件写入和端到端耗时。
+- `app`：命令行入口与 Win32 测试 GUI。
+- `include/blackflow_edge/perception_engine.h`：公共识别接口。
+- `src/capture`：MAA 连接、MuMu 发现、截图与归一化。
+- `src/maarin`：MAA Matcher、OCR 与模板清单桥接。
+- `src/nodes`：固定棋盘恢复和节点分类。
+- `src/vision`：CorridorNet 候选边裁剪、推理与连通约束。
+- `src/render`：透明蒙版与合成图渲染。
+- `src/model`：节点、边和清单序列化。
+- `resources/blackflow/templates_1`：节点模板、OCR 名称元数据和模板清单。
+- `resources/blackflow/models`：CorridorNet ONNX 模型与运行清单。
+- `schemas`：节点、边、GUI 结果和批次清单结构。
 
 ## 许可证与第三方组件
 
 代码以 GNU Affero General Public License v3.0 only 发布，完整文本见 `LICENSE`。
 
-本项目依赖 MaaAssistantArknights，并遵循 MAA 的 AGPL-3.0-only 许可证及相关用户协议。OpenCV、nlohmann/json等依赖的许可证信息见 `THIRD_PARTY_NOTICES.md`。
+本项目依赖 MaaAssistantArknights，并遵循 MAA 的 AGPL-3.0-only 许可证及相关用户协议。OpenCV、ONNX Runtime、nlohmann/json 等依赖的许可证信息见 `THIRD_PARTY_NOTICES.md`。
 
-`resources/blackflow/templates` 中的游戏画面裁剪仅用于图像识别、测试与算法研究。相关游戏名称、图像和素材的权利归其原权利人所有，这些素材不因本仓库代码采用AGPL-3.0-only而改变其权利归属。
+`resources/blackflow/templates_1` 中的游戏画面裁剪仅用于图像识别、测试与算法研究。相关游戏名称、图像和素材的权利归其原权利人所有，这些素材不因本仓库代码采用 AGPL-3.0-only 而改变其权利归属。

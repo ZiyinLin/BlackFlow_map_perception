@@ -4,11 +4,13 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
-#include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
+#include <utility>
+
 #include <nlohmann/json.hpp>
+#include <opencv2/imgcodecs.hpp>
 
 #include "Vision/Matcher.h"
+#include "Vision/OCRer.h"
 
 namespace blackflow {
 namespace {
@@ -41,12 +43,129 @@ cv::Rect score_search_rect(
     const int right = std::min(atlas_right, request_right);
     const int bottom = std::min(atlas_bottom, request_bottom);
     if (right < left || bottom < top) return {};
-    return {
-        left - atlas.source_roi.x,
-        top - atlas.source_roi.y,
-        right - left + 1,
-        bottom - top + 1
-    };
+    return { left - atlas.source_roi.x, top - atlas.source_roi.y, right - left + 1, bottom - top + 1 };
+}
+
+bool is_han(char32_t value) {
+    return value == 0x3007 ||
+        (value >= 0x3400 && value <= 0x4DBF) ||
+        (value >= 0x4E00 && value <= 0x9FFF) ||
+        (value >= 0xF900 && value <= 0xFAFF) ||
+        (value >= 0x20000 && value <= 0x3134F);
+}
+
+std::u32string decode_utf8(std::string_view text) {
+    std::u32string output;
+    for (std::size_t index = 0; index < text.size();) {
+        const auto first = static_cast<unsigned char>(text[index]);
+        char32_t value = 0;
+        std::size_t length = 0;
+        if (first < 0x80) {
+            value = first;
+            length = 1;
+        }
+        else if ((first & 0xE0) == 0xC0) {
+            value = first & 0x1F;
+            length = 2;
+        }
+        else if ((first & 0xF0) == 0xE0) {
+            value = first & 0x0F;
+            length = 3;
+        }
+        else if ((first & 0xF8) == 0xF0) {
+            value = first & 0x07;
+            length = 4;
+        }
+        else {
+            ++index;
+            continue;
+        }
+        if (index + length > text.size()) break;
+        bool valid = true;
+        for (std::size_t offset = 1; offset < length; ++offset) {
+            const auto next = static_cast<unsigned char>(text[index + offset]);
+            if ((next & 0xC0) != 0x80) {
+                valid = false;
+                break;
+            }
+            value = (value << 6) | (next & 0x3F);
+        }
+        if (!valid || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) {
+            ++index;
+            continue;
+        }
+        output.push_back(value);
+        index += length;
+    }
+    return output;
+}
+
+std::string encode_utf8(const std::u32string& text) {
+    std::string output;
+    for (const char32_t value : text) {
+        if (value <= 0x7F) {
+            output.push_back(static_cast<char>(value));
+        }
+        else if (value <= 0x7FF) {
+            output.push_back(static_cast<char>(0xC0 | (value >> 6)));
+            output.push_back(static_cast<char>(0x80 | (value & 0x3F)));
+        }
+        else if (value <= 0xFFFF) {
+            output.push_back(static_cast<char>(0xE0 | (value >> 12)));
+            output.push_back(static_cast<char>(0x80 | ((value >> 6) & 0x3F)));
+            output.push_back(static_cast<char>(0x80 | (value & 0x3F)));
+        }
+        else {
+            output.push_back(static_cast<char>(0xF0 | (value >> 18)));
+            output.push_back(static_cast<char>(0x80 | ((value >> 12) & 0x3F)));
+            output.push_back(static_cast<char>(0x80 | ((value >> 6) & 0x3F)));
+            output.push_back(static_cast<char>(0x80 | (value & 0x3F)));
+        }
+    }
+    return output;
+}
+
+std::pair<std::u32string, std::string> normalize_chinese(std::string_view text) {
+    std::u32string codepoints;
+    for (const char32_t value : decode_utf8(text)) {
+        if (is_han(value)) codepoints.push_back(value);
+    }
+    return { codepoints, encode_utf8(codepoints) };
+}
+
+std::size_t levenshtein_distance(const std::u32string& left, const std::u32string& right) {
+    std::vector<std::size_t> previous(right.size() + 1);
+    std::vector<std::size_t> current(right.size() + 1);
+    for (std::size_t column = 0; column <= right.size(); ++column) previous[column] = column;
+    for (std::size_t row = 1; row <= left.size(); ++row) {
+        current[0] = row;
+        for (std::size_t column = 1; column <= right.size(); ++column) {
+            const std::size_t substitution = previous[column - 1] + (left[row - 1] == right[column - 1] ? 0 : 1);
+            current[column] = std::min({ previous[column] + 1, current[column - 1] + 1, substitution });
+        }
+        previous.swap(current);
+    }
+    return previous.back();
+}
+
+double normalized_similarity(const std::u32string& left, const std::u32string& right) {
+    const std::size_t length = std::max(left.size(), right.size());
+    if (length == 0) return 0.0;
+    return 1.0 - static_cast<double>(levenshtein_distance(left, right)) / static_cast<double>(length);
+}
+
+TemplateRole parse_role(const nlohmann::json& entry, const std::string& node_type) {
+    const std::string role = entry.value("role", std::string());
+    if (role == "empty" || node_type == "empty") return TemplateRole::Empty;
+    if (role == "current_marker" || node_type == "current_marker") return TemplateRole::CurrentMarker;
+    if (role == "special" || node_type == "final" || node_type == "battle_boss" || node_type == "battle_mid_boss") {
+        return TemplateRole::Special;
+    }
+    return TemplateRole::Ordinary;
+}
+
+bool boss_filename(std::string_view name) {
+    return name.starts_with("battle_mid_boss_") || name.starts_with("battle_boss_");
 }
 
 }
@@ -58,7 +177,6 @@ bool RecognitionBridge::load(const std::filesystem::path& template_root, std::st
             error = "Template manifest is missing: " + manifest_path.string();
             return false;
         }
-
         std::ifstream input(manifest_path, std::ios::binary);
         if (!input) {
             error = "Template manifest cannot be opened: " + manifest_path.string();
@@ -66,62 +184,76 @@ bool RecognitionBridge::load(const std::filesystem::path& template_root, std::st
         }
         nlohmann::json manifest;
         input >> manifest;
-        if (manifest.value("schema_version", 0) != 1 || !manifest.contains("templates") || !manifest["templates"].is_array()) {
+        const int schema_version = manifest.value("schema_version", 0);
+        if ((schema_version != 1 && schema_version != 2) || !manifest.contains("templates") || !manifest["templates"].is_array()) {
             error = "Unsupported template manifest schema: " + manifest_path.string();
             return false;
         }
 
         empty_template_ = {};
         current_marker_template_ = {};
-        large_templates_.clear();
+        ordinary_templates_.clear();
+        special_templates_.clear();
+        templates_.clear();
+        ocr_labels_.clear();
+
         for (const auto& entry : manifest["templates"]) {
             const std::string relative_file = entry.at("file").get<std::string>();
-            const std::string node_type = entry.at("node_type").get<std::string>();
-            TemplateSpec spec {
-                std::filesystem::path(relative_file).filename().string(),
-                node_type,
-                template_root / std::filesystem::path(relative_file),
-                0.8,
-                true
-            };
-            if (node_type == "empty") {
-                empty_template_ = std::move(spec);
+            TemplateSpec spec;
+            spec.name = std::filesystem::path(relative_file).filename().string();
+            spec.node_type = entry.at("node_type").get<std::string>();
+            spec.path = template_root / std::filesystem::path(relative_file);
+            spec.threshold = entry.value("threshold", 0.8);
+            spec.seed_anchor = entry.value("seed_anchor", false);
+            spec.display_name = entry.value("display_name", std::string());
+            spec.role = parse_role(entry, spec.node_type);
+            spec.visual_size = cv::Size(entry.value("width", 0), entry.value("height", 0));
+            if (boss_filename(spec.name)) {
+                spec.node_type = "battle_boss";
+                spec.display_name = "险路恶敌";
+                spec.role = TemplateRole::Special;
             }
-            else if (node_type == "current_marker") {
-                spec.seed_anchor = false;
-                current_marker_template_ = std::move(spec);
-            }
-            else {
-                large_templates_.push_back(std::move(spec));
-            }
-        }
 
-        if (empty_template_.path.empty()) {
-            error = "Template manifest does not define an empty node template";
-            return false;
-        }
-        if (current_marker_template_.path.empty()) {
-            error = "Template manifest does not define a current marker template";
-            return false;
-        }
-        if (large_templates_.empty()) {
-            error = "Template manifest does not define any large node templates";
-            return false;
-        }
-
-        std::vector<TemplateSpec> all { empty_template_, current_marker_template_ };
-        all.insert(all.end(), large_templates_.begin(), large_templates_.end());
-        templates_.clear();
-        for (const auto& spec : all) {
             if (!std::filesystem::is_regular_file(spec.path)) {
                 error = "Template is missing: " + spec.path.string();
                 return false;
             }
+            if (spec.role == TemplateRole::Empty) {
+                empty_template_ = spec;
+            }
+            else if (spec.role == TemplateRole::CurrentMarker) {
+                current_marker_template_ = spec;
+            }
+            else if (spec.role == TemplateRole::Special) {
+                special_templates_.push_back(spec);
+            }
+            else {
+                ordinary_templates_.push_back(spec);
+                auto [codepoints, normalized_name] = normalize_chinese(spec.display_name);
+                if (!codepoints.empty()) {
+                    ocr_labels_.push_back({ spec.display_name, std::move(normalized_name), spec.node_type, std::move(codepoints) });
+                }
+            }
+        }
+
+        if (empty_template_.path.empty() || current_marker_template_.path.empty()) {
+            error = "Template manifest must define empty and current_marker templates";
+            return false;
+        }
+        if (special_templates_.empty() || ocr_labels_.empty()) {
+            error = "Template manifest must define special templates and ordinary OCR labels";
+            return false;
+        }
+
+        std::vector<TemplateSpec> matched { empty_template_, current_marker_template_ };
+        matched.insert(matched.end(), special_templates_.begin(), special_templates_.end());
+        for (auto& spec : matched) {
             cv::Mat image = cv::imread(spec.path.string(), cv::IMREAD_COLOR);
             if (image.empty()) {
                 error = "Template cannot be decoded: " + spec.path.string();
                 return false;
             }
+            if (spec.visual_size.empty()) spec.visual_size = image.size();
             templates_.emplace(spec.name, std::move(image));
         }
         return true;
@@ -134,7 +266,7 @@ bool RecognitionBridge::load(const std::filesystem::path& template_root, std::st
 
 const cv::Mat& RecognitionBridge::image_for(const TemplateSpec& spec) const {
     const auto found = templates_.find(spec.name);
-    if (found == templates_.end()) throw std::runtime_error("Template was not loaded: " + spec.name);
+    if (found == templates_.end()) throw std::runtime_error("Template was not loaded for matching: " + spec.name);
     return found->second;
 }
 
@@ -153,9 +285,9 @@ RecognitionScoreAtlas RecognitionBridge::build_score_atlas(
     atlas.source_roi = clamp_roi(requested_roi, image.size());
     if (atlas.source_roi.empty()) return atlas;
 
-    std::vector<TemplateSpec> all { empty_template_, current_marker_template_ };
-    all.insert(all.end(), large_templates_.begin(), large_templates_.end());
-    for (const auto& spec : all) {
+    std::vector<TemplateSpec> matched { empty_template_, current_marker_template_ };
+    matched.insert(matched.end(), special_templates_.begin(), special_templates_.end());
+    for (const auto& spec : matched) {
         const cv::Mat& templ = image_for(spec);
         if (atlas.source_roi.width < templ.cols || atlas.source_roi.height < templ.rows) continue;
         auto raw = run_match(image(atlas.source_roi), templ);
@@ -172,14 +304,11 @@ TemplateHit RecognitionBridge::query_best(
     const RecognitionScoreAtlas& atlas,
     const cv::Rect& requested_roi,
     const TemplateSpec& spec) const {
-    TemplateHit hit;
-    hit.template_name = spec.name;
-    hit.node_type = spec.node_type;
+    TemplateHit hit { spec.name, spec.node_type, spec.display_name };
     const TemplateScoreMap* map = score_map_for(atlas, spec);
     if (!map) return hit;
     const cv::Rect search = score_search_rect(atlas, requested_roi, map->template_size);
     if (search.empty()) return hit;
-
     double min_value = 0.0;
     double max_value = 0.0;
     cv::Point min_location;
@@ -197,9 +326,7 @@ TemplateHit RecognitionBridge::query_best_near(
     const TemplateSpec& spec,
     cv::Point2f expected_center,
     double center_tolerance) const {
-    TemplateHit hit;
-    hit.template_name = spec.name;
-    hit.node_type = spec.node_type;
+    TemplateHit hit { spec.name, spec.node_type, spec.display_name };
     if (center_tolerance < 0.0) return hit;
     const TemplateScoreMap* map = score_map_for(atlas, spec);
     if (!map) return hit;
@@ -245,7 +372,6 @@ std::vector<TemplateHit> RecognitionBridge::query_multi(
     cv::Mat scores = map->scores(search).clone();
     const int radius = suppression_radius > 0
         ? suppression_radius : std::max(map->template_size.width, map->template_size.height) / 2;
-
     while (true) {
         double min_value = 0.0;
         double max_value = 0.0;
@@ -257,45 +383,103 @@ std::vector<TemplateHit> RecognitionBridge::query_multi(
         hits.push_back({
             spec.name,
             spec.node_type,
+            spec.display_name,
             cv::Rect(atlas.source_roi.tl() + atlas_location, map->template_size),
             max_value
         });
+        const int left = std::max(0, max_location.x - radius);
+        const int top = std::max(0, max_location.y - radius);
         const cv::Rect suppress(
-            std::max(0, max_location.x - radius),
-            std::max(0, max_location.y - radius),
-            std::min(scores.cols - std::max(0, max_location.x - radius), radius * 2 + 1),
-            std::min(scores.rows - std::max(0, max_location.y - radius), radius * 2 + 1));
+            left,
+            top,
+            std::min(scores.cols - left, radius * 2 + 1),
+            std::min(scores.rows - top, radius * 2 + 1));
         scores(suppress).setTo(-1.0F);
     }
     return hits;
 }
 
-std::vector<TemplateHit> RecognitionBridge::match_multi(
-    const cv::Mat& image,
-    const cv::Rect& roi,
-    const TemplateSpec& spec,
-    double threshold,
-    int suppression_radius) const {
-    const RecognitionScoreAtlas atlas = build_score_atlas(image, roi);
-    return query_multi(atlas, roi, spec, threshold, suppression_radius);
+RecognitionBridge::OcrMatch RecognitionBridge::match_ocr_text(
+    const std::string& text,
+    double minimum_similarity,
+    double minimum_margin,
+    int short_exact_length) const {
+    OcrMatch output;
+    const std::u32string input_codepoints = normalize_chinese(text).first;
+    if (input_codepoints.empty()) return output;
+
+    const OcrLabel* best = nullptr;
+    const OcrLabel* second = nullptr;
+    for (const auto& label : ocr_labels_) {
+        const double similarity = normalized_similarity(input_codepoints, label.codepoints);
+        if (!best || similarity > output.similarity) {
+            second = best;
+            output.runner_up_similarity = output.similarity;
+            best = &label;
+            output.similarity = similarity;
+        }
+        else if (!second || similarity > output.runner_up_similarity) {
+            second = &label;
+            output.runner_up_similarity = similarity;
+        }
+    }
+    if (!best) return output;
+    output.matched_name = best->display_name;
+    output.node_type = best->node_type;
+    output.runner_up_name = second ? second->display_name : std::string();
+    output.exact = input_codepoints == best->codepoints;
+    const bool short_label = static_cast<int>(best->codepoints.size()) <= std::max(0, short_exact_length);
+    output.accepted = output.exact ||
+        (!short_label && output.similarity >= minimum_similarity &&
+         output.similarity - output.runner_up_similarity >= minimum_margin);
+    return output;
 }
 
-TemplateHit RecognitionBridge::match_best(
+std::vector<OcrHit> RecognitionBridge::recognize_row(
     const cv::Mat& image,
-    const cv::Rect& roi,
-    const TemplateSpec& spec) const {
-    const RecognitionScoreAtlas atlas = build_score_atlas(image, roi);
-    return query_best(atlas, roi, spec);
+    const cv::Rect& requested_roi,
+    double minimum_similarity,
+    double minimum_margin,
+    int short_exact_length) const {
+    std::vector<OcrHit> hits;
+    if (image.empty()) return hits;
+    const cv::Rect roi = clamp_roi(requested_roi, image.size());
+    if (roi.empty()) return hits;
+
+    asst::OCRer analyzer(image, asst::Rect(roi.x, roi.y, roi.width, roi.height));
+    analyzer.set_without_det(false);
+    analyzer.set_use_raw(true);
+    const auto results = analyzer.analyze();
+    if (!results) return hits;
+    for (const auto& result : *results) {
+        const std::string normalized = normalize_chinese(result.text).second;
+        const OcrMatch match = match_ocr_text(result.text, minimum_similarity, minimum_margin, short_exact_length);
+        hits.push_back({
+            result.text,
+            normalized,
+            match.matched_name,
+            match.runner_up_name,
+            match.accepted ? match.node_type : std::string(),
+            cv::Rect(result.rect.x, result.rect.y, result.rect.width, result.rect.height),
+            result.score,
+            match.similarity,
+            match.runner_up_similarity,
+            match.exact
+        });
+    }
+    return hits;
 }
 
-TemplateHit RecognitionBridge::match_best_near(
-    const cv::Mat& image,
-    const cv::Rect& roi,
-    const TemplateSpec& spec,
-    cv::Point2f expected_center,
-    double center_tolerance) const {
-    const RecognitionScoreAtlas atlas = build_score_atlas(image, roi);
-    return query_best_near(atlas, roi, spec, expected_center, center_tolerance);
+cv::Size RecognitionBridge::visual_size_for(const std::string& node_type) const {
+    for (const auto& spec : ordinary_templates_) if (spec.node_type == node_type) return spec.visual_size;
+    for (const auto& spec : special_templates_) if (spec.node_type == node_type) return spec.visual_size;
+    return {};
+}
+
+std::string RecognitionBridge::display_name_for(const std::string& node_type) const {
+    for (const auto& spec : ordinary_templates_) if (spec.node_type == node_type) return spec.display_name;
+    for (const auto& spec : special_templates_) if (spec.node_type == node_type) return spec.display_name;
+    return {};
 }
 
 }

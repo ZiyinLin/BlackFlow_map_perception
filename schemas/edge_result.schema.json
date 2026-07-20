@@ -1,32 +1,36 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "BlackFlow Structural Binary Edge Results",
+  "title": "BlackFlow CorridorNet Edge Results",
   "type": "object",
-  "required": ["schema_version", "paths_included", "edges"],
+  "required": ["schema_version", "detector", "paths_included", "edges"],
   "properties": {
-    "schema_version": {"const": 4},
+    "schema_version": {"const": 5},
+    "detector": {"const": "CorridorNet_ONNX"},
     "paths_included": {"type": "boolean"},
     "edges": {
       "type": "array",
       "items": {
         "type": "object",
         "required": [
-          "id", "node_a", "node_b", "connected", "confidence", "path_score",
-          "coverage", "start_coverage", "middle_coverage", "end_coverage",
-          "longest_gap_fraction", "side_margin", "segment_min_coverage",
-          "start_contact", "end_contact", "tube_half_width_median",
-          "tube_half_width_mad", "masked_fraction", "temporal_support_frames",
-          "coherent_support_frames", "observed_frames"
+          "id", "node_a", "node_b", "connected", "cnn_connected",
+          "forced_by_connectivity_constraint", "raw_logit", "calibrated_probability",
+          "confidence", "decision_source"
         ],
         "properties": {
           "connected": {"type": "boolean"},
-          "temporal_support_frames": {"type": "integer", "minimum": 0},
-          "coherent_support_frames": {"type": "integer", "minimum": 0},
-          "observed_frames": {"type": "integer", "minimum": 0},
-          "segment_min_coverage": {"type": "number", "minimum": 0, "maximum": 1},
-          "start_contact": {"type": "number", "minimum": 0, "maximum": 1},
-          "end_contact": {"type": "number", "minimum": 0, "maximum": 1},
-          "masked_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+          "cnn_connected": {"type": "boolean"},
+          "forced_by_connectivity_constraint": {"type": "boolean"},
+          "raw_logit": {"type": "number"},
+          "calibrated_probability": {"type": "number", "minimum": 0, "maximum": 1},
+          "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+          "decision_source": {
+            "enum": [
+              "cnn_threshold",
+              "cnn_threshold_rejected_null_endpoint",
+              "cnn_below_threshold",
+              "connectivity_constraint_highest_cnn_score"
+            ]
+          },
           "path": {
             "type": "array",
             "items": {
@@ -37,9 +41,9 @@
             }
           }
         },
-        "additionalProperties": true
+        "additionalProperties": false
       }
     }
   },
-  "additionalProperties": true
+  "additionalProperties": false
 }

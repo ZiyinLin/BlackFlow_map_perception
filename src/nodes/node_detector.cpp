@@ -2,19 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <sstream>
 #include <opencv2/imgproc.hpp>
 
 namespace blackflow {
 namespace {
-
-void add_anchor(std::vector<cv::Point2f>& anchors, cv::Point2f candidate) {
-    for (const auto& existing : anchors) {
-        if (cv::norm(existing - candidate) < 18.0) return;
-    }
-    anchors.push_back(candidate);
-}
 
 double mean_annulus(const cv::Mat& gray, cv::Point2f center, double min_radius, double max_radius) {
     double sum = 0.0;
@@ -39,15 +33,47 @@ double mean_annulus(const cv::Mat& gray, cv::Point2f center, double min_radius, 
     return count ? sum / static_cast<double>(count) : 0.0;
 }
 
-bool grid_within_roi(const GridGeometry& grid, const cv::Rect& roi) {
-    if (grid.rows <= 0 || grid.columns <= 0) return false;
-    const double first_x = grid.origin_x;
-    const double first_y = grid.origin_y;
-    const double last_x = grid.origin_x + (grid.columns - 1) * grid.spacing_x;
-    const double last_y = grid.origin_y + (grid.rows - 1) * grid.spacing_y;
-    const double right = roi.x + roi.width;
-    const double bottom = roi.y + roi.height;
-    return first_x >= roi.x && first_y >= roi.y && last_x <= right && last_y <= bottom;
+GridGeometry make_grid(int rows, int columns, double origin_x, double origin_y, double spacing_x, double spacing_y) {
+    GridGeometry grid;
+    grid.rows = rows;
+    grid.columns = columns;
+    grid.origin_x = origin_x;
+    grid.origin_y = origin_y;
+    grid.spacing_x = spacing_x;
+    grid.spacing_y = spacing_y;
+    grid.residual_x = 0.0;
+    grid.residual_y = 0.0;
+    grid.centers.reserve(static_cast<std::size_t>(rows * columns));
+    for (int row = 0; row < rows; ++row) {
+        for (int column = 0; column < columns; ++column) {
+            grid.centers.emplace_back(
+                static_cast<float>(origin_x + column * spacing_x),
+                static_cast<float>(origin_y + row * spacing_y));
+        }
+    }
+    return grid;
+}
+
+std::optional<std::size_t> nearest_cell(
+    const GridGeometry& grid,
+    cv::Point2f point,
+    double tolerance,
+    std::optional<int> required_row = std::nullopt) {
+    double best_distance = std::numeric_limits<double>::infinity();
+    std::optional<std::size_t> best_index;
+    for (int row = 0; row < grid.rows; ++row) {
+        if (required_row && row != *required_row) continue;
+        for (int column = 0; column < grid.columns; ++column) {
+            const std::size_t index = static_cast<std::size_t>(row * grid.columns + column);
+            const double distance = cv::norm(point - grid.centers[index]);
+            if (distance < best_distance) {
+                best_distance = distance;
+                best_index = index;
+            }
+        }
+    }
+    if (!best_index || best_distance > tolerance) return std::nullopt;
+    return best_index;
 }
 
 }
@@ -77,55 +103,40 @@ double NodeDetector::brightness_delta(const cv::Mat& gray, cv::Point2f center, N
     return mean_annulus(gray, center, 6.0, 10.0) - mean_annulus(gray, center, 14.0, 21.0);
 }
 
-double NodeDetector::large_energy(const cv::Mat& magnitude, cv::Point2f center) {
-    const cv::Rect roi = centered_roi(center, 96, 96, magnitude.size());
-    if (roi.width < 3 || roi.height < 3) return 0.0;
-    const cv::Point2f local_center = center - cv::Point2f(static_cast<float>(roi.x), static_cast<float>(roi.y));
-    const cv::Mat local = magnitude(roi);
-    double inner = 0.0;
-    double outer = 0.0;
-    std::size_t inner_count = 0;
-    std::size_t outer_count = 0;
-    for (int y = 0; y < local.rows; ++y) {
-        for (int x = 0; x < local.cols; ++x) {
-            const double dx = x - local_center.x;
-            const double dy = y - local_center.y;
-            const double radius = std::sqrt(dx * dx + dy * dy);
-            if (radius <= 31.0) {
-                inner += local.at<float>(y, x);
-                ++inner_count;
-            }
-            else if (radius >= 38.0 && radius <= 47.0) {
-                outer += local.at<float>(y, x);
-                ++outer_count;
-            }
-        }
-    }
-    if (!inner_count || !outer_count) return 0.0;
-    return inner / inner_count - outer / outer_count;
+std::optional<GridGeometry> NodeDetector::fixed_grid(int rows, int columns) {
+    if (rows == 3 && columns == 5) return make_grid(rows, columns, 438.0, 242.0, 101.0, 101.0);
+    if (rows == 4 && columns == 5) return make_grid(rows, columns, 438.0, 194.0, 101.0, 101.0);
+    if (rows == 5 && columns == 7) return make_grid(rows, columns, 337.5, 144.0, 100.75, 101.0);
+    if (rows == 5 && columns == 8) return make_grid(rows, columns, 286.75, 145.0, 100.75, 99.5);
+    if (rows == 5 && columns == 10) return make_grid(rows, columns, 121.0, 141.0, 100.75, 100.25);
+    return std::nullopt;
 }
 
-GridGeometry NodeDetector::shifted_grid(const GridGeometry& seed, int shift_row, int shift_column) {
-    GridGeometry shifted = seed;
-    shifted.origin_x = seed.origin_x + static_cast<double>(shift_column) * seed.spacing_x;
-    shifted.origin_y = seed.origin_y + static_cast<double>(shift_row) * seed.spacing_y;
-    shifted.centers.clear();
-    shifted.centers.reserve(static_cast<std::size_t>(shifted.rows * shifted.columns));
-    for (int row = 0; row < shifted.rows; ++row) {
-        for (int column = 0; column < shifted.columns; ++column) {
-            shifted.centers.emplace_back(
-                static_cast<float>(shifted.origin_x + column * shifted.spacing_x),
-                static_cast<float>(shifted.origin_y + row * shifted.spacing_y));
-        }
+GridGeometry NodeDetector::translate_grid(const GridGeometry& seed, double offset_x, double offset_y) {
+    GridGeometry translated = seed;
+    translated.origin_x += offset_x;
+    translated.origin_y += offset_y;
+    for (auto& center : translated.centers) {
+        center.x += static_cast<float>(offset_x);
+        center.y += static_cast<float>(offset_y);
     }
-    return shifted;
+    return translated;
+}
+
+double NodeDetector::median(std::vector<double> values) {
+    if (values.empty()) return 0.0;
+    std::ranges::sort(values);
+    const std::size_t middle = values.size() / 2;
+    if (values.size() % 2 != 0) return values[middle];
+    return 0.5 * (values[middle - 1] + values[middle]);
 }
 
 NodeDetector::CellEvaluation NodeDetector::evaluate_cell(
-    const RecognitionScoreAtlas& atlas,
     const cv::Mat& gray,
-    const cv::Mat& magnitude,
     cv::Point2f predicted,
+    const std::optional<TemplateHit>& empty,
+    const std::optional<OcrHit>& ocr,
+    const std::optional<TemplateHit>& special,
     int row,
     int column,
     int id) const {
@@ -136,86 +147,81 @@ NodeDetector::CellEvaluation NodeDetector::evaluate_cell(
     node.column = column;
     node.center = predicted;
     node.visual_center = predicted;
+    node.ring_score = radial_ring_score(gray, predicted, 3.5, 6.0, 10.0);
 
-    const cv::Rect small_roi = centered_roi(predicted, config_.cell_roi_size, config_.cell_roi_size, gray.size());
-    const TemplateHit empty = bridge_.query_best(atlas, small_roi, bridge_.empty_template());
-    node.empty_score = empty.score;
-    if (empty.rect.area() > 0) {
-        const cv::Point2f offset = empty.center() - predicted;
+    if (empty) {
+        node.empty_score = empty->score;
+        const cv::Point2f offset = empty->center() - predicted;
         node.empty_offset_x = offset.x;
         node.empty_offset_y = offset.y;
     }
-    node.ring_score = radial_ring_score(gray, predicted, 3.5, 6.0, 10.0);
-
-    TemplateHit best_large;
-    const cv::Rect large_roi(
-        static_cast<int>(std::lround(predicted.x)) + config_.large_roi_offset_x,
-        static_cast<int>(std::lround(predicted.y)) + config_.large_roi_offset_y,
-        config_.large_roi_width,
-        config_.large_roi_height);
-    const cv::Rect bounded_large_roi = large_roi & cv::Rect(0, 0, gray.cols, gray.rows);
-    for (const auto& spec : bridge_.large_templates()) {
-        const TemplateHit hit = bridge_.query_best_near(
-            atlas, bounded_large_roi, spec, predicted, config_.large_center_tolerance);
-        if (hit.score > best_large.score) best_large = hit;
-    }
-    node.large_score = best_large.score;
-    if (best_large.rect.area() > 0) {
-        const cv::Point2f offset = best_large.center() - predicted;
+    if (special) {
+        node.large_score = special->score;
+        const cv::Point2f offset = special->center() - predicted;
         node.large_offset_x = offset.x;
         node.large_offset_y = offset.y;
     }
-    const double energy = large_energy(magnitude, predicted);
-
-    const bool typed_large = best_large.score >= config_.large_type_threshold;
-    const bool empty_node = empty.score >= config_.cell_empty_threshold;
-    const bool empty_template_wins = empty_node && (!typed_large || empty.score >= best_large.score);
-    const bool large_template_wins = typed_large && (!empty_node || best_large.score > empty.score);
-    const bool generic_large = energy >= 18.0 && !empty_node && !typed_large;
-
-    if (large_template_wins) {
-        node.kind = NodeKind::Large;
-        node.type = best_large.node_type;
-        node.confidence = best_large.score;
-        if (best_large.rect.area() > 0) {
-            node.visual_center = best_large.center();
-            node.visual_half_width = 0.5F * static_cast<float>(best_large.rect.width);
-            node.visual_half_height = 0.5F * static_cast<float>(best_large.rect.height);
-            node.visual_geometry_from_template = true;
-        }
-        node.evidence.push_back("maa_large_template_score_atlas");
+    else if (ocr) {
+        node.large_score = ocr->score;
+        node.ocr_raw_text = ocr->raw_text;
+        node.ocr_normalized_text = ocr->normalized_text;
+        node.ocr_runner_up = ocr->runner_up_name;
+        node.ocr_score = ocr->score;
+        node.ocr_similarity = ocr->similarity;
+        node.ocr_runner_up_similarity = ocr->runner_up_similarity;
+        node.ocr_exact_match = ocr->exact_match;
+        const cv::Point2f offset = ocr->center() - predicted;
+        node.large_offset_x = offset.x;
+        node.large_offset_y = offset.y;
     }
-    else if (empty_template_wins || node.ring_score >= 5.0) {
-        node.kind = NodeKind::Small;
-        node.type = "empty";
-        node.confidence = empty_node ? empty.score : std::clamp(0.5 + node.ring_score / 40.0, 0.0, 0.79);
-        if (empty_node && empty.rect.area() > 0) {
-            node.visual_center = empty.center();
-            node.visual_half_width = 0.5F * static_cast<float>(empty.rect.width);
-            node.visual_half_height = 0.5F * static_cast<float>(empty.rect.height);
-            node.visual_geometry_from_template = true;
+
+    if (special) {
+        node.kind = NodeKind::Large;
+        node.type = special->node_type;
+        node.display_name = special->display_name;
+        node.confidence = special->score;
+        node.visual_center = special->center();
+        node.visual_half_width = 0.5F * static_cast<float>(special->rect.width);
+        node.visual_half_height = 0.5F * static_cast<float>(special->rect.height);
+        node.visual_geometry_from_template = true;
+        node.evidence.push_back("maa_special_template_fixed_grid");
+    }
+    else if (ocr) {
+        node.kind = NodeKind::Large;
+        node.type = ocr->node_type;
+        node.display_name = ocr->matched_name;
+        node.confidence = ocr->score;
+        const cv::Size visual_size = bridge_.visual_size_for(node.type);
+        if (!visual_size.empty()) {
+            node.visual_half_width = 0.5F * static_cast<float>(visual_size.width);
+            node.visual_half_height = 0.5F * static_cast<float>(visual_size.height);
         }
         else {
-            node.visual_half_width = 10.0F;
-            node.visual_half_height = 10.0F;
+            node.visual_half_width = 25.0F;
+            node.visual_half_height = 20.0F;
         }
-        node.evidence.push_back(empty_node ? "maa_empty_template_full_cell_roi" : "small_radial_ring");
+        node.evidence.push_back(ocr->exact_match ? "maa_row_ocr_exact" : "maa_row_ocr_chinese_similarity");
+        if (empty) node.evidence.push_back("ocr_overrode_empty_template");
     }
-    else if (generic_large) {
-        node.kind = NodeKind::Large;
-        node.type = "unknown";
-        node.confidence = std::clamp(0.5 + energy / 100.0, 0.0, 0.89);
-        node.visual_half_width = 31.0F;
-        node.visual_half_height = 31.0F;
-        node.evidence.push_back("large_radial_energy_without_template_hit");
+    else if (empty) {
+        node.kind = NodeKind::Small;
+        node.type = "empty";
+        node.display_name.clear();
+        node.confidence = empty->score;
+        node.visual_center = empty->center();
+        node.visual_half_width = 0.5F * static_cast<float>(empty->rect.width);
+        node.visual_half_height = 0.5F * static_cast<float>(empty->rect.height);
+        node.visual_geometry_from_template = true;
+        node.evidence.push_back("maa_empty_multimatcher_fixed_grid");
     }
     else {
         node.kind = NodeKind::Unknown;
-        node.type = "unknown";
+        node.type = "null";
+        node.display_name.clear();
         node.confidence = 0.0;
         node.visual_half_width = 10.0F;
         node.visual_half_height = 10.0F;
-        node.evidence.push_back("grid_forced_unknown");
+        node.evidence.push_back("fixed_grid_null_without_valid_evidence");
     }
 
     node.brightness_delta = brightness_delta(gray, predicted, node.kind);
@@ -227,153 +233,133 @@ NodeDetector::CellEvaluation NodeDetector::evaluate_cell(
     result.presence_score = node.kind == NodeKind::Unknown ? 0.0 : node.confidence;
     return result;
 }
-
-double NodeDetector::evaluate_presence(
-    const RecognitionScoreAtlas& atlas,
-    const cv::Mat& gray,
-    const cv::Mat& magnitude,
-    cv::Point2f predicted) const {
-    const cv::Rect small_roi = centered_roi(predicted, config_.cell_roi_size, config_.cell_roi_size, gray.size());
-    const TemplateHit empty = bridge_.query_best(atlas, small_roi, bridge_.empty_template());
-    const bool empty_node = empty.score >= config_.cell_empty_threshold;
-    const double ring_score = radial_ring_score(gray, predicted, 3.5, 6.0, 10.0);
-    const double energy = large_energy(magnitude, predicted);
-    if (empty_node) return empty.score;
-    if (energy >= 18.0) return std::clamp(0.5 + energy / 100.0, 0.0, 0.89);
-    if (ring_score >= 5.0) return std::clamp(0.5 + ring_score / 40.0, 0.0, 0.79);
-    return 0.0;
-}
-
-GridCandidateDiagnostic NodeDetector::score_grid(
-    const GridGeometry& grid,
-    int shift_row,
-    int shift_column,
-    const std::map<std::pair<int, int>, double>& presence_cache) const {
-    GridCandidateDiagnostic diagnostic;
-    diagnostic.shift_row = shift_row;
-    diagnostic.shift_column = shift_column;
-    diagnostic.origin_x = grid.origin_x;
-    diagnostic.origin_y = grid.origin_y;
-
-    for (int row = -1; row <= grid.rows; ++row) {
-        for (int column = -1; column <= grid.columns; ++column) {
-            const bool inside = row >= 0 && row < grid.rows && column >= 0 && column < grid.columns;
-            if (!inside && row != -1 && row != grid.rows && column != -1 && column != grid.columns) continue;
-            const auto found = presence_cache.find({ row + shift_row, column + shift_column });
-            const double presence_score = found == presence_cache.end() ? 0.0 : found->second;
-            if (inside) {
-                diagnostic.inside_score += presence_score;
-                if (presence_score > 0.0) ++diagnostic.inside_present;
-            }
-            else {
-                diagnostic.guard_score += presence_score;
-                if (presence_score > 0.0) ++diagnostic.guard_present;
-            }
-        }
-    }
-    diagnostic.score = diagnostic.inside_score - config_.guard_ring_outside_weight * diagnostic.guard_score;
-    return diagnostic;
-}
-
 NodeDetectionResult NodeDetector::detect(const cv::Mat& image, int rows, int columns) const {
     NodeDetectionResult output;
-    output.refinement_mode = config_.refinement_mode;
+    output.refinement_mode = GridRefinementMode::FixedGrid;
     if (image.empty()) {
         output.rejection_reason = "Node detection input is empty";
         return output;
     }
+
+    const auto baseline = fixed_grid(rows, columns);
+    if (!baseline) {
+        output.rejection_reason = "No fixed grid is defined for the requested floor dimensions";
+        return output;
+    }
+    output.seed_grid = *baseline;
+
     const cv::Rect map_roi = config_.map_roi & cv::Rect(0, 0, image.cols, image.rows);
     const RecognitionScoreAtlas atlas = bridge_.build_score_atlas(image, map_roi);
+    const std::vector<TemplateHit> empty_hits = bridge_.query_multi(
+        atlas,
+        map_roi,
+        bridge_.empty_template(),
+        config_.cell_empty_threshold,
+        config_.empty_multi_suppression_radius);
 
-    for (const auto& hit : bridge_.query_multi(
-        atlas, map_roi, bridge_.empty_template(), config_.seed_empty_threshold, 12)) {
-        add_anchor(output.anchors, hit.center());
+    const std::vector<TemplateHit> translation_empty_hits = bridge_.query_multi(
+        atlas,
+        map_roi,
+        bridge_.empty_template(),
+        config_.seed_empty_threshold,
+        config_.empty_multi_suppression_radius);
+    std::vector<std::optional<TemplateHit>> seed_empty(output.seed_grid.centers.size());
+    for (const auto& hit : translation_empty_hits) {
+        const auto index = nearest_cell(output.seed_grid, hit.center(), config_.fixed_grid_hit_tolerance);
+        if (!index) continue;
+        if (!seed_empty[*index] || hit.score > seed_empty[*index]->score) seed_empty[*index] = hit;
     }
-    for (const auto& spec : bridge_.large_templates()) {
-        if (!spec.seed_anchor) continue;
-        for (const auto& hit : bridge_.query_multi(atlas, map_roi, spec, spec.threshold, 36)) {
-            add_anchor(output.anchors, hit.center());
+
+    std::vector<double> offsets_x;
+    std::vector<double> offsets_y;
+    for (std::size_t index = 0; index < seed_empty.size(); ++index) {
+        if (!seed_empty[index]) continue;
+        const cv::Point2f offset = seed_empty[index]->center() - output.seed_grid.centers[index];
+        offsets_x.push_back(offset.x);
+        offsets_y.push_back(offset.y);
+    }
+    const double translation_x = std::clamp(
+        median(std::move(offsets_x)),
+        -static_cast<double>(config_.fixed_grid_translation_limit),
+        static_cast<double>(config_.fixed_grid_translation_limit));
+    const double translation_y = std::clamp(
+        median(std::move(offsets_y)),
+        -static_cast<double>(config_.fixed_grid_translation_limit),
+        static_cast<double>(config_.fixed_grid_translation_limit));
+    output.grid = translate_grid(output.seed_grid, translation_x, translation_y);
+
+    std::vector<std::optional<TemplateHit>> cell_empty(output.grid.centers.size());
+    for (const auto& hit : empty_hits) {
+        const auto index = nearest_cell(output.grid, hit.center(), config_.fixed_grid_hit_tolerance);
+        if (!index) continue;
+        if (!cell_empty[*index] || hit.score > cell_empty[*index]->score) cell_empty[*index] = hit;
+    }
+    for (const auto& hit : cell_empty) {
+        if (hit) output.anchors.push_back(hit->center());
+    }
+
+    std::vector<std::optional<OcrHit>> cell_ocr(output.grid.centers.size());
+    const double half_column_width = 0.5 * config_.ocr_column_width;
+    for (int row = 0; row < rows; ++row) {
+        const cv::Point2f first = output.grid.centers[static_cast<std::size_t>(row * columns)];
+        const cv::Point2f last = output.grid.centers[static_cast<std::size_t>(row * columns + columns - 1)];
+        const int left = static_cast<int>(std::lround(first.x - half_column_width));
+        const int right = static_cast<int>(std::lround(last.x + half_column_width));
+        const int top = static_cast<int>(std::lround(
+            first.y + config_.ocr_row_center_offset_y - 0.5 * config_.ocr_row_height));
+        const cv::Rect row_roi = cv::Rect(left, top, right - left, config_.ocr_row_height) &
+            cv::Rect(0, 0, image.cols, image.rows);
+        for (const auto& hit : bridge_.recognize_row(
+            image,
+            row_roi,
+            config_.ocr_similarity_threshold,
+            config_.ocr_similarity_margin,
+            config_.ocr_short_exact_length)) {
+            output.ocr_diagnostics.push_back(hit);
+            if (hit.node_type.empty()) continue;
+            const auto index = nearest_cell(output.grid, hit.center(), config_.ocr_grid_tolerance, row);
+            if (!index) continue;
+            if (!cell_ocr[*index] || hit.score > cell_ocr[*index]->score) cell_ocr[*index] = hit;
         }
     }
 
-    output.seed_grid = GridReconstructor::recover(rows, columns, output.anchors, map_roi, config_.grid);
-    output.grid = output.seed_grid;
-    const std::size_t required_anchor_count = config_.refinement_mode == GridRefinementMode::GuardRing
-        ? config_.guard_ring_minimum_anchor_count : config_.minimum_anchor_count;
-    if (output.anchors.size() < required_anchor_count) {
-        output.rejection_reason = "Insufficient high-confidence map anchors: " + std::to_string(output.anchors.size());
-        output.grid.centers.clear();
-        return output;
+    std::vector<std::optional<TemplateHit>> cell_special(output.grid.centers.size());
+    for (const auto& spec : bridge_.special_templates()) {
+        for (const auto& hit : bridge_.query_multi(atlas, map_roi, spec, spec.threshold, 36)) {
+            const auto index = nearest_cell(output.grid, hit.center(), config_.fixed_grid_hit_tolerance);
+            if (!index) continue;
+            if (!cell_special[*index] || hit.score > cell_special[*index]->score) cell_special[*index] = hit;
+        }
     }
-    if (!std::isfinite(output.grid.residual_x) || !std::isfinite(output.grid.residual_y) ||
-        output.grid.residual_x > config_.maximum_grid_residual || output.grid.residual_y > config_.maximum_grid_residual) {
-        output.rejection_reason = "Grid residual exceeds the accepted limit";
-        output.grid.centers.clear();
-        return output;
+    GridCandidateDiagnostic diagnostic;
+    diagnostic.origin_x = output.grid.origin_x;
+    diagnostic.origin_y = output.grid.origin_y;
+    for (const auto& hit : cell_empty) {
+        if (!hit) continue;
+        diagnostic.inside_score += hit->score;
+        ++diagnostic.inside_present;
     }
+    diagnostic.score = diagnostic.inside_score;
+    output.grid_candidates.push_back(diagnostic);
+    output.selected_grid_score = diagnostic.score;
 
     cv::Mat gray;
-    cv::Mat gx;
-    cv::Mat gy;
-    cv::Mat magnitude;
     cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
-    cv::Sobel(gray, gx, CV_32F, 1, 0, 3);
-    cv::Sobel(gray, gy, CV_32F, 0, 1, 3);
-    cv::magnitude(gx, gy, magnitude);
-
-    if (config_.refinement_mode == GridRefinementMode::GuardRing) {
-        std::map<std::pair<int, int>, double> presence_cache;
-        const int radius = config_.guard_ring_shift_radius;
-        for (int grid_row = -radius - 1; grid_row <= rows + radius; ++grid_row) {
-            for (int grid_column = -radius - 1; grid_column <= columns + radius; ++grid_column) {
-                const cv::Point2f center(
-                    static_cast<float>(output.seed_grid.origin_x + grid_column * output.seed_grid.spacing_x),
-                    static_cast<float>(output.seed_grid.origin_y + grid_row * output.seed_grid.spacing_y));
-                presence_cache.emplace(
-                    std::make_pair(grid_row, grid_column),
-                    evaluate_presence(atlas, gray, magnitude, center));
-            }
-        }
-
-        const GridCandidateDiagnostic legacy = score_grid(output.seed_grid, 0, 0, presence_cache);
-        output.grid_candidates.push_back(legacy);
-        GridCandidateDiagnostic selected = legacy;
-        GridGeometry selected_grid = output.seed_grid;
-        for (int shift_row = -radius; shift_row <= radius; ++shift_row) {
-            for (int shift_column = -radius; shift_column <= radius; ++shift_column) {
-                if (shift_row == 0 && shift_column == 0) continue;
-                const GridGeometry candidate_grid = shifted_grid(output.seed_grid, shift_row, shift_column);
-                if (!grid_within_roi(candidate_grid, map_roi)) continue;
-                const GridCandidateDiagnostic candidate = score_grid(candidate_grid, shift_row, shift_column, presence_cache);
-                output.grid_candidates.push_back(candidate);
-                const int candidate_distance = std::abs(candidate.shift_row) + std::abs(candidate.shift_column);
-                const int selected_distance = std::abs(selected.shift_row) + std::abs(selected.shift_column);
-                const bool higher_score = candidate.score > selected.score + 1e-6;
-                const bool equal_but_closer = std::abs(candidate.score - selected.score) <= 1e-6 && candidate_distance < selected_distance;
-                if (higher_score || equal_but_closer) {
-                    selected = candidate;
-                    selected_grid = candidate_grid;
-                }
-            }
-        }
-        if ((selected.shift_row != 0 || selected.shift_column != 0) &&
-            selected.score < legacy.score + config_.guard_ring_min_score_gain) {
-            selected = legacy;
-            selected_grid = output.seed_grid;
-        }
-        output.grid = std::move(selected_grid);
-        output.selected_shift_row = selected.shift_row;
-        output.selected_shift_column = selected.shift_column;
-        output.selected_grid_score = selected.score;
-    }
-
     output.map_valid = true;
     output.nodes.reserve(output.grid.centers.size());
     int id = 0;
     for (int row = 0; row < rows; ++row) {
         for (int column = 0; column < columns; ++column) {
-            const cv::Point2f predicted = output.grid.centers[static_cast<std::size_t>(row * columns + column)];
-            output.nodes.push_back(evaluate_cell(atlas, gray, magnitude, predicted, row, column, id++).node);
+            const std::size_t index = static_cast<std::size_t>(row * columns + column);
+            output.nodes.push_back(evaluate_cell(
+                gray,
+                output.grid.centers[index],
+                cell_empty[index],
+                cell_ocr[index],
+                cell_special[index],
+                row,
+                column,
+                id++).node);
         }
     }
 
@@ -407,28 +393,6 @@ NodeDetectionResult NodeDetector::detect(const cv::Mat& image, int rows, int col
     return output;
 }
 
-void NodeDetector::apply_temporal_brightness(
-    NodeDetectionResult& result,
-    const std::vector<cv::Mat>& frames) const {
-    if (frames.empty() || result.nodes.empty()) return;
-    std::vector<cv::Mat> grays(frames.size());
-    for (std::size_t index = 0; index < frames.size(); ++index) {
-        cv::cvtColor(frames[index], grays[index], cv::COLOR_BGR2GRAY);
-    }
-    result.observed_frames = static_cast<int>(frames.size());
-    for (auto& node : result.nodes) {
-        std::vector<double> values;
-        values.reserve(grays.size());
-        for (const auto& gray : grays) values.push_back(brightness_delta(gray, node.center, node.kind));
-        std::sort(values.begin(), values.end());
-        node.observed_frames = static_cast<int>(frames.size());
-        node.brightness_delta = values[values.size() / 2];
-        if (std::abs(node.brightness_delta) < 2.0) node.state = VisualState::Unknown;
-        else node.state = node.brightness_delta >= config_.bright_delta_threshold ? VisualState::Bright : VisualState::Dim;
-        node.evidence.push_back("six_frame_brightness_only");
-    }
-}
-
 cv::Mat NodeDetector::draw_overlay(const cv::Mat& image, const NodeDetectionResult& result) const {
     cv::Mat overlay = image.clone();
     if (!result.map_valid) {
@@ -456,3 +420,4 @@ cv::Mat NodeDetector::draw_overlay(const cv::Mat& image, const NodeDetectionResu
 }
 
 }
+

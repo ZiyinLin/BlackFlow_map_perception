@@ -1,6 +1,6 @@
 #pragma once
 
-#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 #include <opencv2/core.hpp>
@@ -10,10 +10,14 @@
 
 namespace blackflow {
 
-enum class GridRefinementMode { Legacy, GuardRing };
+enum class GridRefinementMode { Legacy, GuardRing, FixedGrid };
 
 inline const char* to_string(GridRefinementMode value) {
-    return value == GridRefinementMode::GuardRing ? "guard-ring" : "legacy";
+    switch (value) {
+    case GridRefinementMode::GuardRing: return "guard-ring";
+    case GridRefinementMode::FixedGrid: return "fixed-grid";
+    default: return "legacy";
+    }
 }
 
 struct GridCandidateDiagnostic {
@@ -45,11 +49,21 @@ struct NodeDetectorConfig {
     double current_marker_grid_tolerance = 58.0;
     std::size_t minimum_anchor_count = 3;
     double maximum_grid_residual = 8.0;
-    GridRefinementMode refinement_mode = GridRefinementMode::GuardRing;
+    GridRefinementMode refinement_mode = GridRefinementMode::FixedGrid;
     int guard_ring_shift_radius = 1;
     double guard_ring_outside_weight = 1.25;
     double guard_ring_min_score_gain = 0.15;
     std::size_t guard_ring_minimum_anchor_count = 2;
+    int fixed_grid_translation_limit = 4;
+    int empty_multi_suppression_radius = 12;
+    double fixed_grid_hit_tolerance = 25.0;
+    int ocr_column_width = 77;
+    int ocr_row_center_offset_y = 15;
+    int ocr_row_height = 42;
+    double ocr_grid_tolerance = 25.0;
+    double ocr_similarity_threshold = 0.72;
+    double ocr_similarity_margin = 0.12;
+    int ocr_short_exact_length = 2;
 };
 
 struct NodeDetectionResult {
@@ -57,6 +71,7 @@ struct NodeDetectionResult {
     GridGeometry seed_grid;
     std::vector<cv::Point2f> anchors;
     std::vector<Node> nodes;
+    std::vector<OcrHit> ocr_diagnostics;
     std::vector<GridCandidateDiagnostic> grid_candidates;
     GridRefinementMode refinement_mode = GridRefinementMode::Legacy;
     int selected_shift_row = 0;
@@ -73,8 +88,9 @@ class NodeDetector {
 public:
     NodeDetector(const RecognitionBridge& bridge, NodeDetectorConfig config);
     NodeDetectionResult detect(const cv::Mat& image, int rows, int columns) const;
-    void apply_temporal_brightness(NodeDetectionResult& result, const std::vector<cv::Mat>& frames) const;
     cv::Mat draw_overlay(const cv::Mat& image, const NodeDetectionResult& result) const;
+
+    static std::optional<GridGeometry> fixed_grid(int rows, int columns);
 
 private:
     struct CellEvaluation {
@@ -85,29 +101,22 @@ private:
     static cv::Rect centered_roi(cv::Point2f center, int width, int height, const cv::Size& bounds);
     static double radial_ring_score(const cv::Mat& gray, cv::Point2f center, double inner_radius, double ring_min, double ring_max);
     static double brightness_delta(const cv::Mat& gray, cv::Point2f center, NodeKind kind);
-    static double large_energy(const cv::Mat& magnitude, cv::Point2f center);
-    static GridGeometry shifted_grid(const GridGeometry& seed, int shift_row, int shift_column);
+    static GridGeometry translate_grid(const GridGeometry& seed, double offset_x, double offset_y);
+    static double median(std::vector<double> values);
     CellEvaluation evaluate_cell(
-        const RecognitionScoreAtlas& atlas,
         const cv::Mat& gray,
-        const cv::Mat& magnitude,
         cv::Point2f predicted,
+        const std::optional<TemplateHit>& empty,
+        const std::optional<OcrHit>& ocr,
+        const std::optional<TemplateHit>& special,
         int row,
         int column,
         int id) const;
-    double evaluate_presence(
-        const RecognitionScoreAtlas& atlas,
-        const cv::Mat& gray,
-        const cv::Mat& magnitude,
-        cv::Point2f predicted) const;
-    GridCandidateDiagnostic score_grid(
-        const GridGeometry& grid,
-        int shift_row,
-        int shift_column,
-        const std::map<std::pair<int, int>, double>& presence_cache) const;
 
     const RecognitionBridge& bridge_;
     NodeDetectorConfig config_;
 };
 
 }
+
+
