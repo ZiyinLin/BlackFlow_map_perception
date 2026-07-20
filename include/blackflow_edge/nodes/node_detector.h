@@ -58,8 +58,8 @@ struct NodeDetectorConfig {
     int empty_multi_suppression_radius = 12;
     double fixed_grid_hit_tolerance = 25.0;
     int ocr_column_width = 77;
-    int ocr_row_center_offset_y = 15;
-    int ocr_row_height = 42;
+    int ocr_row_center_offset_y = 29;
+    int ocr_row_height = 40;
     double ocr_grid_tolerance = 25.0;
     double ocr_similarity_threshold = 0.72;
     double ocr_similarity_margin = 0.12;

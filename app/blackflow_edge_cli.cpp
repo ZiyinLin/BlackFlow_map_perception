@@ -265,8 +265,8 @@ NodeDetectorConfig node_config_from(const nlohmann::json& json) {
     config.empty_multi_suppression_radius = json.value("empty_multi_suppression_radius", 12);
     config.fixed_grid_hit_tolerance = json.value("fixed_grid_hit_tolerance", 25.0);
     config.ocr_column_width = json.value("ocr_column_width", 77);
-    config.ocr_row_center_offset_y = json.value("ocr_row_center_offset_y", 15);
-    config.ocr_row_height = json.value("ocr_row_height", 42);
+    config.ocr_row_center_offset_y = json.value("ocr_row_center_offset_y", 29);
+    config.ocr_row_height = json.value("ocr_row_height", 40);
     config.ocr_grid_tolerance = json.value("ocr_grid_tolerance", 25.0);
     config.ocr_similarity_threshold = json.value("ocr_similarity_threshold", 0.72);
     config.ocr_similarity_margin = json.value("ocr_similarity_margin", 0.12);

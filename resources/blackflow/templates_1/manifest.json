@@ -6,6 +6,23 @@
     "battle_mid_boss_",
     "battle_boss_"
   ],
+  "ocr_labels": [
+    {
+      "text": "险路尽头",
+      "display_name": "险路尽头",
+      "node_type": "final"
+    },
+    {
+      "text": "险路恶敌",
+      "display_name": "险路恶敌",
+      "node_type": "battle_boss"
+    },
+    {
+      "text": "险路小径",
+      "display_name": "险路小径",
+      "node_type": "evacuate"
+    }
+  ],
   "templates": [
     {
       "file": "battle_elite.png",
@@ -130,7 +147,7 @@
     {
       "file": "portal.png",
       "node_type": "portal",
-      "display_name": "险路小径",
+      "display_name": "误入奇境",
       "role": "ordinary",
       "threshold": 0.8,
       "seed_anchor": false,
@@ -222,6 +239,18 @@
       "height": 47,
       "bytes": 2503,
       "sha256": "36819190c58d931de39fc07aacaaff213f7ba986d238b71a8d2ecf1087cba825"
+    },
+    {
+      "file": "evacuate.png",
+      "node_type": "evacuate",
+      "display_name": "险路小径",
+      "role": "special",
+      "threshold": 0.8,
+      "seed_anchor": false,
+      "width": 67,
+      "height": 66,
+      "bytes": 9371,
+      "sha256": "4ce9df42698dd972160a565f4d42704649b4a9cbefe3718ba8f801352963d5bd"
     },
     {
       "file": "final.png",

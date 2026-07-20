@@ -197,6 +197,18 @@ bool RecognitionBridge::load(const std::filesystem::path& template_root, std::st
         templates_.clear();
         ocr_labels_.clear();
 
+        const auto add_ocr_label = [&](const std::string& text, const std::string& display_name, const std::string& node_type) {
+            auto [codepoints, normalized_name] = normalize_chinese(text);
+            if (codepoints.empty()) return;
+            const auto existing = std::find_if(
+                ocr_labels_.begin(),
+                ocr_labels_.end(),
+                [&](const OcrLabel& label) { return label.normalized_name == normalized_name; });
+            OcrLabel label { display_name, std::move(normalized_name), node_type, std::move(codepoints) };
+            if (existing == ocr_labels_.end()) ocr_labels_.push_back(std::move(label));
+            else *existing = std::move(label);
+        };
+
         for (const auto& entry : manifest["templates"]) {
             const std::string relative_file = entry.at("file").get<std::string>();
             TemplateSpec spec;
@@ -229,10 +241,21 @@ bool RecognitionBridge::load(const std::filesystem::path& template_root, std::st
             }
             else {
                 ordinary_templates_.push_back(spec);
-                auto [codepoints, normalized_name] = normalize_chinese(spec.display_name);
-                if (!codepoints.empty()) {
-                    ocr_labels_.push_back({ spec.display_name, std::move(normalized_name), spec.node_type, std::move(codepoints) });
-                }
+                add_ocr_label(spec.display_name, spec.display_name, spec.node_type);
+            }
+        }
+
+        if (manifest.contains("ocr_labels")) {
+            if (!manifest["ocr_labels"].is_array()) {
+                error = "Template manifest ocr_labels must be an array";
+                return false;
+            }
+            for (const auto& entry : manifest["ocr_labels"]) {
+                const std::string text = entry.at("text").get<std::string>();
+                add_ocr_label(
+                    text,
+                    entry.value("display_name", text),
+                    entry.at("node_type").get<std::string>());
             }
         }
 

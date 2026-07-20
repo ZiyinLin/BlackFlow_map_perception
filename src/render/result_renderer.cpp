@@ -80,7 +80,7 @@ void draw_labels(cv::Mat& mask, const std::vector<Node>& nodes) {
         if (label.empty()) continue;
         SIZE extent {};
         GetTextExtentPoint32W(memory, label.c_str(), static_cast<int>(label.size()), &extent);
-        const int offset = node.type == "final" || node.type == "battle_boss" ? 45 : 30;
+        const int offset = node.type == "final" || node.type == "battle_boss" || node.type == "evacuate" ? 45 : 30;
         const int x = static_cast<int>(std::lround(node.center.x)) - extent.cx / 2;
         const int y = static_cast<int>(std::lround(node.center.y)) - offset - extent.cy / 2;
         TextOutW(memory, x, y, label.c_str(), static_cast<int>(label.size()));
