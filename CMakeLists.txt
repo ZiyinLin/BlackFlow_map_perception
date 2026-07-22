@@ -135,7 +135,7 @@ add_executable(blackflow_map_perception_mvp_cli app/blackflow_edge_cli.cpp)
 target_link_libraries(blackflow_map_perception_mvp_cli PRIVATE blackflow_perception)
 
 add_executable(blackflow_map_perception_gui WIN32 app/blackflow_perception_gui.cpp)
-target_link_libraries(blackflow_map_perception_gui PRIVATE blackflow_perception comctl32 shell32 ole32)
+target_link_libraries(blackflow_map_perception_gui PRIVATE blackflow_perception comctl32 comdlg32 shell32 ole32)
 target_compile_definitions(blackflow_map_perception_gui PRIVATE UNICODE _UNICODE)
 
 add_executable(corridor_parity_cli app/corridor_parity_cli.cpp)

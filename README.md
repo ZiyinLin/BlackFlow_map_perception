@@ -2,12 +2,14 @@
 
 BlackFlow Map Perception 用于从黑流树海肉鸽棋盘截图中恢复固定棋盘、节点类型和相邻节点连通关系。项目提供可复用的 C++ 接口、命令行采集入口和 Win32 测试 GUI。
 
+本文档描述 `feature/blackflow-perception-gui-onnx` 分支的当前实现与构建方式。`main` 分支可能尚未包含本文列出的 GUI、ONNX 边识别和节点恢复功能。
+
 ## 当前能力
 
 - 通过 MAA Core 连接模拟器并获取截图。
 - 将 16:9 输入归一化到 1280×720 逻辑坐标。
 - 使用固定层数棋盘坐标恢复所有格位。
-- 使用模板识别空节点、当前位置、终点和 boss 节点。
+- 使用模板识别空节点、当前位置、终点、boss 和“险路小径”节点。
 - 使用 MAA OCR 识别普通大节点名称。
 - 清除 OCR 结果中的非中文字符，再按完整字符串相似度映射到节点名称。
 - 使用 CorridorNet ONNX 模型判断相邻格位间的连线。
@@ -42,7 +44,9 @@ BlackFlow Map Perception 用于从黑流树海肉鸽棋盘截图中恢复固定�
 
 默认相似度阈值、候选分差和短名称长度位于 `config/edge.default.json`。
 
-空节点、当前位置、`final` 和 boss 节点继续使用 MAA Ccoeff 模板匹配。`battle_mid_boss_` 与 `battle_boss_` 文件名前缀统一映射为 `battle_boss`，显示名称为“险路恶敌”。
+`manifest.json` 顶层的 `ocr_labels` 用于补充特殊节点或文字别名到节点类型的显式映射。普通节点仍从模板条目的 `display_name` 自动生成 OCR 名称；显式条目与自动名称相同时，以显式条目为准。
+
+空节点、当前位置、`final`、boss 和 `evacuate` 节点继续使用 MAA Ccoeff 模板匹配。`battle_mid_boss_` 与 `battle_boss_` 文件名前缀统一映射为 `battle_boss`，显示名称为“险路恶敌”；`evacuate` 对应超大节点“险路小径”。这些特殊节点也可以通过 `ocr_labels` 中的文字映射确定类型。
 
 ## 边识别
 
@@ -67,7 +71,7 @@ BlackFlow Map Perception 用于从黑流树海肉鸽棋盘截图中恢复固定�
 
 GUI 启动后会自动加载模板、OCR 资源和 CorridorNet，并尝试自动连接 MuMu。连接成功后，界面会回填本次实际使用的 ADB 地址和 `adb.exe` 绝对路径，默认场景无需手动填写。点击“识别”后，程序在后台按每次尝试一帧执行识别；首次失败时重新截图，最多总共尝试两次。
 
-蒙版在透明 BGRA 图像上绘制：棋盘格中心使用绿色实心小点，连通边使用 2 像素绿色虚线。普通大节点名称以棋盘中心为基准上移 30 逻辑像素；终点与 boss 名称上移 45 逻辑像素。空节点不显示文字。
+蒙版在透明 BGRA 图像上绘制：棋盘格中心使用绿色实心小点，连通边使用 2 像素绿色虚线。普通大节点名称以棋盘中心为基准上移 30 逻辑像素；终点、boss 与“险路小径”名称上移 45 逻辑像素。空节点不显示文字。
 
 每次成功识别会在系统临时目录的 `BlackFlow_map_perception` 子目录生成独立结果目录，内容包括：
 
@@ -98,19 +102,87 @@ GUI 启动后会自动加载模板、OCR 资源和 CorridorNet，并尝试自动
 
 命令行参数 `--floor` 接受 1 至 5。`--rows` 与 `--columns` 可以成对提供，用于覆盖内置规格。
 
-## 构建要求
+## 从源码构建
 
-项目使用 CMake 3.28、C++23 和 MSVC，依赖以下本地组件：
+### 支持的环境
 
-- MaaAssistantArknights 源码头文件。
-- 已启用 MuMuExtras 的 MaaCore 与 MaaUtils RelWithDebInfo 构建产物。
-- MaaDeps 中的 OpenCV、ONNX Runtime 和 nlohmann/json。
+构建环境必须为 64 位 Windows，并安装以下工具：
 
-配置 CMake 时需要提供 `MAA_SOURCE_ROOT`、`MAA_BUILD_ROOT`、`MAADEPS_ROOT` 与 `MAA_RESOURCE_GIT_ROOT` 四个绝对路径变量。前三项只提供编译依赖，`MAA_RESOURCE_GIT_ROOT` 只用于从 `MAA_RESOURCE_COMMIT` 指定的提交导出运行资源。当前资源提交固定为 `9df49e5cf0d1ab01f0fabaf26cbd4a1ef91bc56c`。构建目标包括 `blackflow_map_perception_mvp_cli`、`blackflow_map_perception_gui` 与 `corridor_parity_cli`，完整运行目录写入所选构建目录下的 `bin`。
+- Visual Studio 2022，包含“使用 C++ 的桌面开发”工作负载、MSVC v143 工具集和 Windows 10 或 Windows 11 SDK。
+- CMake 3.28 或更高版本。
+- Git；配置和构建阶段都需要使用 Git 读取固定版本的 MAA 运行资源。
+- 支持 C++23 的 MSVC。项目使用 Visual Studio 17 2022 的 x64 生成器。
 
-源码仓库不直接提交 MAA runtime。构建阶段会验证并导出指定提交的完整 MAA `resource`，再与本项目的 `config`、模板和 CorridorNet 模型一起放入 `bin`。`MAA_SOURCE_ROOT` 不参与资源版本判断。本机源码路径只参与构建，不会编译进 GUI。`bin/runtime/resource/config.json` 是 MAA 资源入口；`bin/config` 和 `bin/resources/blackflow` 分别保存本项目配置与识别资源。
+本项目只构建 BlackFlow Map Perception，不在 CMake 中编译 MAA。开始配置前，必须先准备同一份 MAA 源码对应的 MuMuExtras-enabled `RelWithDebInfo` 构建产物。MAA 源码与二进制库不匹配时，可能在编译、链接或运行阶段失败。
 
-三个可执行目标都会获得 MaaCore、MaaUtils、OpenCV、OCR、ONNX Runtime、ONNX Runtime provider、DirectML 与 app-local VC++ 运行库，因此单独构建 `corridor_parity_cli` 时也会形成完整的 DLL 集合。最终用户只需 Windows、正在运行的 MuMu 模拟器和完整 `bin` 目录，无需安装 MAA、ADB、Git、CMake、Python、Visual Studio 或 MaaDeps。
+### 四个依赖路径
+
+CMake 配置需要以下绝对路径：
+
+- `MAA_SOURCE_ROOT`：MAA 源码根目录。至少应包含 `include/AsstCaller.h`、`src/MaaCore` 和 `src/MaaUtils/include`。
+- `MAA_BUILD_ROOT`：已启用 MuMuExtras 的 MAA `RelWithDebInfo` 构建目录。
+- `MAADEPS_ROOT`：MaaDeps 的 `maa-x64-windows` 安装目录，通常位于 `MAA_SOURCE_ROOT/src/MaaUtils/MaaDeps/vcpkg/installed/maa-x64-windows`。
+- `MAA_RESOURCE_GIT_ROOT`：包含 MAA 资源提交的 Git 仓库或工作树。该目录必须能够解析提交 `9df49e5cf0d1ab01f0fabaf26cbd4a1ef91bc56c`，且该提交中必须存在 `resource/config.json`。它可以与 `MAA_SOURCE_ROOT` 不同。
+
+配置前应确认下列文件存在：
+
+```text
+MAA_SOURCE_ROOT/include/AsstCaller.h
+MAA_BUILD_ROOT/lib/RelWithDebInfo/MaaCore.lib
+MAA_BUILD_ROOT/lib/RelWithDebInfo/MaaUtils.lib
+MAA_BUILD_ROOT/bin/RelWithDebInfo/MaaCore.dll
+MAA_BUILD_ROOT/bin/RelWithDebInfo/MaaUtils.dll
+MAA_BUILD_ROOT/bin/RelWithDebInfo/opencv_world4_maa.dll
+MAA_BUILD_ROOT/bin/RelWithDebInfo/fastdeploy_ppocr_maa.dll
+MAA_BUILD_ROOT/bin/RelWithDebInfo/onnxruntime_maa.dll
+MAA_BUILD_ROOT/bin/RelWithDebInfo/DirectML.dll
+MAADEPS_ROOT/lib/opencv_world4.lib
+MAADEPS_ROOT/lib/onnxruntime.lib
+MAADEPS_ROOT/bin/onnxruntime_providers_shared_maa.dll
+```
+
+CMake 会在配置阶段检查头文件、静态库、模型和模板清单；缺少其中任何一项时会报告对应的绝对路径。
+
+### 配置
+
+以下示例使用统一的 `C:\dev` 目录布局。若仓库或依赖位于其它位置，需要将命令中的路径替换为对应的绝对路径。
+
+```powershell
+& 'C:\Program Files\CMake\bin\cmake.exe' -S 'C:\dev\BlackFlow_map_perception' -B 'C:\dev\BlackFlow_map_perception\build' -G 'Visual Studio 17 2022' -A x64 -DMAA_SOURCE_ROOT='C:\dev\maa_extras_source' -DMAA_BUILD_ROOT='C:\dev\maa_extras_build' -DMAADEPS_ROOT='C:\dev\maa_extras_source\src\MaaUtils\MaaDeps\vcpkg\installed\maa-x64-windows' -DMAA_RESOURCE_GIT_ROOT='C:\dev\MaaAssistantArknights'
+```
+
+`MAA_RESOURCE_COMMIT` 已由项目固定为 `9df49e5cf0d1ab01f0fabaf26cbd4a1ef91bc56c`。只有在明确需要使用另一套运行资源时才应覆盖该值。
+
+### 编译
+
+项目固定链接 MAA 的 `RelWithDebInfo` 库，因此应使用同一配置完成编译：
+
+```powershell
+& 'C:\Program Files\CMake\bin\cmake.exe' --build 'C:\dev\BlackFlow_map_perception\build' --config RelWithDebInfo
+```
+
+已有配置完成的构建目录时，修改源码后重复执行上面的编译命令即可；依赖路径发生变化时需要重新执行配置命令。
+
+默认构建会生成以下三个程序：
+
+```text
+build/bin/blackflow_map_perception_gui.exe
+build/bin/blackflow_map_perception_mvp_cli.exe
+build/bin/corridor_parity_cli.exe
+```
+
+### 构建完成后的运行目录
+
+`build/bin` 是完整运行目录。成功构建后至少应包含：
+
+- 三个可执行文件。
+- `MaaCore.dll`、`MaaUtils.dll`、`opencv_world4_maa.dll`、`fastdeploy_ppocr_maa.dll`、`onnxruntime_maa.dll`、`onnxruntime_providers_shared_maa.dll` 和 `DirectML.dll`。
+- app-local VC++ 运行库。
+- `config/edge.default.json` 与 `config/tester.default.json`。
+- `resources/blackflow/models` 和 `resources/blackflow/templates_1`。
+- `runtime/resource/config.json` 以及同一 MAA 提交中的完整 `resource` 目录。
+
+构建阶段会重新整理 `build/bin/config`、`build/bin/resources/blackflow` 和 `build/bin/runtime/resource`，保证运行目录中的配置、模型、模板和 MAA 资源与本次构建一致。最终用户只需完整的 `build/bin` 目录、64 位 Windows 和正在运行的模拟器，不需要安装编译工具或项目依赖。
 
 ## 目录结构
 

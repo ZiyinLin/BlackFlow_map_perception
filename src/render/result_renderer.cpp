@@ -15,6 +15,7 @@ namespace blackflow {
 namespace {
 
 const cv::Scalar GreenBgra(64, 255, 64, 255);
+const cv::Scalar CurrentMarkerBgra(255, 64, 255, 255);
 
 std::wstring utf8_to_wide(const std::string& value) {
     if (value.empty()) return {};
@@ -126,6 +127,9 @@ RenderedRecognition ResultRenderer::render(
     for (const Node& node : nodes) {
         if (!node.exists) continue;
         cv::circle(output.mask_bgra, node.center, 3, GreenBgra, cv::FILLED, cv::LINE_AA);
+        if (node.current_marker) {
+            cv::circle(output.mask_bgra, node.center, 8, CurrentMarkerBgra, 2, cv::LINE_AA);
+        }
     }
     draw_labels(output.mask_bgra, nodes);
 

@@ -78,6 +78,7 @@ public:
     bool initialize(std::string& error);
     bool connect(MaaConnectionOptions options, std::string& error);
     RecognitionResult recognize(const RecognitionRequest& request);
+    RecognitionResult recognize_image(const cv::Mat& image, const RecognitionRequest& request);
     bool export_last(const std::filesystem::path& destination, std::string& error) const;
 
     bool initialized() const noexcept;

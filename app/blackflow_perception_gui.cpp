@@ -1,5 +1,6 @@
 #include <Windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shlobj.h>
 
 #include <algorithm>
@@ -7,13 +8,17 @@
 #include <cwchar>
 #include <functional>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <opencv2/core.hpp>
+#include <opencv2/imgcodecs.hpp>
 
 #include "blackflow_edge/perception_engine.h"
 
@@ -32,6 +37,7 @@ constexpr int IdRecognize = 1006;
 constexpr int IdExport = 1007;
 constexpr int IdStatus = 1008;
 constexpr int IdTiming = 1009;
+constexpr int IdChooseImage = 1010;
 
 struct AppState {
     fs::path project_root;
@@ -39,6 +45,8 @@ struct AppState {
     std::jthread worker;
     std::mutex mutex;
     cv::Mat preview;
+    cv::Mat selected_image;
+    fs::path selected_image_path;
     std::wstring status = L"正在初始化连接与神经网络……";
     std::wstring timing;
     std::wstring resolved_address;
@@ -50,6 +58,7 @@ struct AppState {
     HWND floor = nullptr;
     HWND connect_button = nullptr;
     HWND recognize_button = nullptr;
+    HWND choose_image_button = nullptr;
     HWND export_button = nullptr;
     HWND status_label = nullptr;
     HWND timing_label = nullptr;
@@ -98,13 +107,45 @@ fs::path infer_project_root() {
     throw std::runtime_error("Cannot locate the project root from the GUI executable");
 }
 
+fs::path choose_image_file(HWND owner) {
+    std::wstring buffer(32768, L'\0');
+    OPENFILENAMEW info {};
+    info.lStructSize = sizeof(info);
+    info.hwndOwner = owner;
+    info.lpstrFilter = L"图像文件 (*.png;*.jpg;*.jpeg;*.bmp)\0*.png;*.jpg;*.jpeg;*.bmp\0所有文件 (*.*)\0*.*\0\0";
+    info.lpstrFile = buffer.data();
+    info.nMaxFile = static_cast<DWORD>(buffer.size());
+    info.nFilterIndex = 1;
+    info.lpstrTitle = L"选择地图截图";
+    info.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&info)) return {};
+    buffer.resize(std::wcslen(buffer.c_str()));
+    return fs::path(buffer);
+}
+
+cv::Mat load_image_file(const fs::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Cannot open the selected image");
+    const std::vector<unsigned char> bytes{
+        std::istreambuf_iterator<char>(input),
+        std::istreambuf_iterator<char>() };
+    if (bytes.empty()) throw std::runtime_error("The selected image is empty");
+    cv::Mat image = cv::imdecode(bytes, cv::IMREAD_COLOR);
+    if (image.empty()) throw std::runtime_error("The selected file is not a supported image");
+    return image;
+}
+
 void set_controls_enabled(AppState& state, bool enabled) {
     EnableWindow(state.target, enabled);
     EnableWindow(state.address, enabled);
     EnableWindow(state.adb_path, enabled);
     EnableWindow(state.floor, enabled);
     EnableWindow(state.connect_button, enabled);
-    EnableWindow(state.recognize_button, enabled && state.engine && state.engine->connected());
+    EnableWindow(state.choose_image_button, enabled && state.engine && state.engine->initialized());
+    EnableWindow(
+        state.recognize_button,
+        enabled && state.engine && state.engine->initialized() &&
+            (!state.selected_image.empty() || state.engine->connected()));
     EnableWindow(state.export_button, enabled && state.engine && !state.engine->last_temporary_directory().empty());
 }
 
@@ -153,6 +194,29 @@ void update_labels(AppState& state) {
     if (!state.resolved_adb_path.empty()) SetWindowTextW(state.adb_path, state.resolved_adb_path.c_str());
 }
 
+void choose_input_image(HWND window, AppState& state) {
+    const fs::path selected = choose_image_file(window);
+    if (selected.empty()) return;
+    try {
+        cv::Mat image = load_image_file(selected);
+        {
+            std::lock_guard lock(state.mutex);
+            state.selected_image_path = std::filesystem::absolute(selected);
+            state.selected_image = image;
+            state.preview = image.clone();
+            state.status = L"已选择图片：" + state.selected_image_path.wstring();
+            state.timing.clear();
+        }
+        update_labels(state);
+        set_controls_enabled(state, true);
+        InvalidateRect(window, nullptr, FALSE);
+    }
+    catch (const std::exception& exception) {
+        const std::wstring message = L"图片加载失败：" + utf8_to_wide(exception.what());
+        MessageBoxW(window, message.c_str(), L"BlackFlow 地图识别", MB_OK | MB_ICONERROR);
+    }
+}
+
 void begin_initialize(HWND window, AppState& state) {
     MaaConnectionOptions options = connection_options(state);
     start_operation(window, state, [&state, options = std::move(options)]() mutable {
@@ -178,6 +242,8 @@ void begin_connect(HWND window, AppState& state) {
         const bool connected = state.engine->connect(std::move(options), error);
         std::lock_guard lock(state.mutex);
         if (connected) {
+            state.selected_image.release();
+            state.selected_image_path.clear();
             state.resolved_address = utf8_to_wide(state.engine->connected_address());
             state.resolved_adb_path = state.engine->connected_adb_path().wstring();
             state.status = L"连接成功：" + utf8_to_wide(state.engine->capture_source_name());
@@ -192,18 +258,34 @@ void begin_recognize(HWND window, AppState& state) {
     const int floor_index = static_cast<int>(SendMessageW(state.floor, CB_GETCURSEL, 0, 0));
     RecognitionRequest request;
     request.floor = std::clamp(floor_index + 1, 1, 5);
-    start_operation(window, state, [&state, request]() {
-        RecognitionResult result = state.engine->recognize(request);
+    cv::Mat selected_image;
+    fs::path selected_image_path;
+    {
+        std::lock_guard lock(state.mutex);
+        selected_image = state.selected_image.clone();
+        selected_image_path = state.selected_image_path;
+    }
+    start_operation(window, state, [&state, request, selected_image = std::move(selected_image),
+                                      selected_image_path = std::move(selected_image_path)]() mutable {
+        const bool use_local_image = !selected_image.empty();
+        RecognitionResult result = use_local_image
+            ? state.engine->recognize_image(selected_image, request)
+            : state.engine->recognize(request);
         std::lock_guard lock(state.mutex);
         const std::wstring retry_text = L"，重试了 " + std::to_wstring(result.retry_count) + L" 次";
-        state.timing = L"截图：" + std::to_wstring(result.timings.screenshot_us / 1000.0) +
+        state.timing = (use_local_image ? L"图片准备：" : L"截图：") +
+            std::to_wstring(result.timings.screenshot_us / 1000.0) +
             L" ms    后续识别：" + std::to_wstring(result.timings.recognition_us / 1000.0) + L" ms";
         if (!result.ok) {
             state.status = L"识别失败" + retry_text + L"：" + utf8_to_wide(result.error);
             return;
         }
         state.preview = result.composite_bgr.clone();
-        state.status = L"识别完成" + retry_text + L"，临时结果：" + result.temporary_directory.wstring();
+        const std::wstring source_text = use_local_image
+            ? L"，图片：" + selected_image_path.wstring()
+            : L"";
+        state.status = L"识别完成" + retry_text + source_text +
+            L"，临时结果：" + result.temporary_directory.wstring();
     });
 }
 
@@ -277,6 +359,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             1125, 13, 75, 28, window, reinterpret_cast<HMENU>(IdConnect), nullptr, nullptr);
         state->recognize_button = CreateWindowExW(0, L"BUTTON", L"识别", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
             1210, 13, 75, 28, window, reinterpret_cast<HMENU>(IdRecognize), nullptr, nullptr);
+        state->choose_image_button = CreateWindowExW(0, L"BUTTON", L"选择图片", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            1000, 51, 100, 28, window, reinterpret_cast<HMENU>(IdChooseImage), nullptr, nullptr);
         state->export_button = CreateWindowExW(0, L"BUTTON", L"导出", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
             1210, 51, 75, 28, window, reinterpret_cast<HMENU>(IdExport), nullptr, nullptr);
         state->status_label = CreateWindowExW(0, L"STATIC", state->status.c_str(), WS_CHILD | WS_VISIBLE | SS_LEFT,
@@ -285,10 +369,12 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             20, 100, 930, 28, window, reinterpret_cast<HMENU>(IdTiming), nullptr, nullptr);
 
         for (HWND control : { state->target, state->address, state->adb_path, state->floor, state->connect_button,
-            state->recognize_button, state->export_button, state->status_label, state->timing_label }) {
+            state->recognize_button, state->choose_image_button, state->export_button, state->status_label,
+            state->timing_label }) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         EnableWindow(state->recognize_button, FALSE);
+        EnableWindow(state->choose_image_button, FALSE);
         EnableWindow(state->export_button, FALSE);
         PostMessageW(window, WM_APP + 2, 0, 0);
         return 0;
@@ -300,6 +386,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         switch (LOWORD(wparam)) {
         case IdConnect: begin_connect(window, *state); return 0;
         case IdRecognize: begin_recognize(window, *state); return 0;
+        case IdChooseImage: choose_input_image(window, *state); return 0;
         case IdExport: export_result(window, *state); return 0;
         default: break;
         }
