@@ -65,7 +65,9 @@ std::optional<std::size_t> nearest_cell(
         if (required_row && row != *required_row) continue;
         for (int column = 0; column < grid.columns; ++column) {
             const std::size_t index = static_cast<std::size_t>(row * grid.columns + column);
-            const double distance = cv::norm(point - grid.centers[index]);
+            const double distance = required_row
+                ? std::abs(static_cast<double>(point.x) - static_cast<double>(grid.centers[index].x))
+                : cv::norm(point - grid.centers[index]);
             if (distance < best_distance) {
                 best_distance = distance;
                 best_index = index;
@@ -74,6 +76,39 @@ std::optional<std::size_t> nearest_cell(
     }
     if (!best_index || best_distance > tolerance) return std::nullopt;
     return best_index;
+}
+
+double vertical_overlap_ratio(const cv::Rect& left, const cv::Rect& right) {
+    const int overlap = std::max(0, std::min(left.y + left.height, right.y + right.height) - std::max(left.y, right.y));
+    const int minimum_height = std::min(left.height, right.height);
+    return minimum_height > 0 ? static_cast<double>(overlap) / minimum_height : 0.0;
+}
+
+bool can_merge_ocr_hits(
+    const OcrHit& left,
+    const OcrHit& right,
+    int maximum_gap,
+    double minimum_vertical_overlap,
+    double maximum_center_y_delta) {
+    const int horizontal_gap = right.rect.x - (left.rect.x + left.rect.width);
+    if (horizontal_gap < 0 || horizontal_gap > maximum_gap) return false;
+    const double center_y_delta = std::abs(
+        static_cast<double>(left.center().y) - static_cast<double>(right.center().y));
+    return vertical_overlap_ratio(left.rect, right.rect) >= minimum_vertical_overlap ||
+        center_y_delta <= maximum_center_y_delta;
+}
+
+void merge_ocr_hit(OcrHit& target, const OcrHit& fragment) {
+    target.raw_text += fragment.raw_text;
+    target.normalized_text += fragment.normalized_text;
+    target.rect = target.rect | fragment.rect;
+    target.score = std::min(target.score, fragment.score);
+    target.matched_name.clear();
+    target.runner_up_name.clear();
+    target.node_type.clear();
+    target.similarity = 0.0;
+    target.runner_up_similarity = 0.0;
+    target.exact_match = false;
 }
 
 }
@@ -318,17 +353,51 @@ NodeDetectionResult NodeDetector::detect(const cv::Mat& image, int rows, int col
             first.y + config_.ocr_row_center_offset_y - 0.5 * config_.ocr_row_height));
         const cv::Rect row_roi = cv::Rect(left, top, right - left, config_.ocr_row_height) &
             cv::Rect(0, 0, image.cols, image.rows);
-        for (const auto& hit : bridge_.recognize_row(
-            image,
-            row_roi,
-            config_.ocr_similarity_threshold,
-            config_.ocr_similarity_margin,
-            config_.ocr_short_exact_length)) {
+
+        std::vector<std::vector<OcrHit>> column_fragments(static_cast<std::size_t>(columns));
+        for (auto hit : bridge_.recognize_row(image, row_roi)) {
             output.ocr_diagnostics.push_back(hit);
-            if (hit.node_type.empty()) continue;
+            if (hit.normalized_text.empty()) continue;
             const auto index = nearest_cell(output.grid, hit.center(), config_.ocr_grid_tolerance, row);
             if (!index) continue;
-            if (!cell_ocr[*index] || hit.score > cell_ocr[*index]->score) cell_ocr[*index] = hit;
+            const std::size_t column = *index - static_cast<std::size_t>(row * columns);
+            column_fragments[column].push_back(std::move(hit));
+        }
+
+        for (int column = 0; column < columns; ++column) {
+            auto& fragments = column_fragments[static_cast<std::size_t>(column)];
+            std::ranges::sort(fragments, [](const OcrHit& left_hit, const OcrHit& right_hit) {
+                if (left_hit.rect.x != right_hit.rect.x) return left_hit.rect.x < right_hit.rect.x;
+                return left_hit.rect.y < right_hit.rect.y;
+            });
+
+            std::vector<OcrHit> merged_hits;
+            for (const auto& fragment : fragments) {
+                if (!merged_hits.empty() && can_merge_ocr_hits(
+                    merged_hits.back(),
+                    fragment,
+                    config_.ocr_merge_max_gap,
+                    config_.ocr_merge_min_vertical_overlap,
+                    config_.ocr_merge_max_center_y_delta)) {
+                    merge_ocr_hit(merged_hits.back(), fragment);
+                }
+                else {
+                    merged_hits.push_back(fragment);
+                }
+            }
+
+            const std::size_t index = static_cast<std::size_t>(row * columns + column);
+            for (auto& merged : merged_hits) {
+                OcrHit matched = bridge_.match_ocr_hit(
+                    std::move(merged),
+                    config_.ocr_similarity_threshold,
+                    config_.ocr_similarity_margin,
+                    config_.ocr_short_exact_length);
+                if (matched.node_type.empty()) continue;
+                if (!cell_ocr[index] || matched.score > cell_ocr[index]->score) {
+                    cell_ocr[index] = std::move(matched);
+                }
+            }
         }
     }
 

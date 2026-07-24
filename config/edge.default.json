@@ -35,6 +35,9 @@
   "ocr_row_center_offset_y": 29,
   "ocr_row_height": 40,
   "ocr_grid_tolerance": 25.0,
+  "ocr_merge_max_gap": 16,
+  "ocr_merge_min_vertical_overlap": 0.5,
+  "ocr_merge_max_center_y_delta": 8.0,
   "ocr_similarity_threshold": 0.72,
   "ocr_similarity_margin": 0.12,
   "ocr_short_exact_length": 2

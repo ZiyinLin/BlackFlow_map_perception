@@ -90,7 +90,9 @@ public:
 
     std::vector<OcrHit> recognize_row(
         const cv::Mat& image,
-        const cv::Rect& roi,
+        const cv::Rect& roi) const;
+    OcrHit match_ocr_hit(
+        OcrHit hit,
         double minimum_similarity,
         double minimum_margin,
         int short_exact_length) const;

@@ -71,6 +71,9 @@ NodeDetectorConfig parse_node_config(const nlohmann::json& json) {
     config.ocr_row_center_offset_y = json.value("ocr_row_center_offset_y", config.ocr_row_center_offset_y);
     config.ocr_row_height = json.value("ocr_row_height", config.ocr_row_height);
     config.ocr_grid_tolerance = json.value("ocr_grid_tolerance", config.ocr_grid_tolerance);
+    config.ocr_merge_max_gap = json.value("ocr_merge_max_gap", config.ocr_merge_max_gap);
+    config.ocr_merge_min_vertical_overlap = json.value("ocr_merge_min_vertical_overlap", config.ocr_merge_min_vertical_overlap);
+    config.ocr_merge_max_center_y_delta = json.value("ocr_merge_max_center_y_delta", config.ocr_merge_max_center_y_delta);
     config.ocr_similarity_threshold = json.value("ocr_similarity_threshold", config.ocr_similarity_threshold);
     config.ocr_similarity_margin = json.value("ocr_similarity_margin", config.ocr_similarity_margin);
     config.ocr_short_exact_length = json.value("ocr_short_exact_length", config.ocr_short_exact_length);

@@ -458,12 +458,24 @@ RecognitionBridge::OcrMatch RecognitionBridge::match_ocr_text(
     return output;
 }
 
-std::vector<OcrHit> RecognitionBridge::recognize_row(
-    const cv::Mat& image,
-    const cv::Rect& requested_roi,
+OcrHit RecognitionBridge::match_ocr_hit(
+    OcrHit hit,
     double minimum_similarity,
     double minimum_margin,
     int short_exact_length) const {
+    const OcrMatch match = match_ocr_text(hit.raw_text, minimum_similarity, minimum_margin, short_exact_length);
+    hit.matched_name = match.matched_name;
+    hit.runner_up_name = match.runner_up_name;
+    hit.node_type = match.accepted ? match.node_type : std::string();
+    hit.similarity = match.similarity;
+    hit.runner_up_similarity = match.runner_up_similarity;
+    hit.exact_match = match.exact;
+    return hit;
+}
+
+std::vector<OcrHit> RecognitionBridge::recognize_row(
+    const cv::Mat& image,
+    const cv::Rect& requested_roi) const {
     std::vector<OcrHit> hits;
     if (image.empty()) return hits;
     const cv::Rect roi = clamp_roi(requested_roi, image.size());
@@ -475,19 +487,17 @@ std::vector<OcrHit> RecognitionBridge::recognize_row(
     const auto results = analyzer.analyze();
     if (!results) return hits;
     for (const auto& result : *results) {
-        const std::string normalized = normalize_chinese(result.text).second;
-        const OcrMatch match = match_ocr_text(result.text, minimum_similarity, minimum_margin, short_exact_length);
         hits.push_back({
             result.text,
-            normalized,
-            match.matched_name,
-            match.runner_up_name,
-            match.accepted ? match.node_type : std::string(),
+            normalize_chinese(result.text).second,
+            {},
+            {},
+            {},
             cv::Rect(result.rect.x, result.rect.y, result.rect.width, result.rect.height),
             result.score,
-            match.similarity,
-            match.runner_up_similarity,
-            match.exact
+            0.0,
+            0.0,
+            false
         });
     }
     return hits;

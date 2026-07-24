@@ -61,6 +61,9 @@ struct NodeDetectorConfig {
     int ocr_row_center_offset_y = 29;
     int ocr_row_height = 40;
     double ocr_grid_tolerance = 25.0;
+    int ocr_merge_max_gap = 16;
+    double ocr_merge_min_vertical_overlap = 0.50;
+    double ocr_merge_max_center_y_delta = 8.0;
     double ocr_similarity_threshold = 0.72;
     double ocr_similarity_margin = 0.12;
     int ocr_short_exact_length = 2;
